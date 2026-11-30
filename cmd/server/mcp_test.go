@@ -264,3 +264,31 @@ func TestMCPScopedEndpointRejectsBadKey(t *testing.T) {
 		t.Fatalf("chave-mestra em /mcp: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestMCPToolNamesUniqueAndRoutesExist(t *testing.T) {
+	seen := map[string]bool{}
+	for _, tl := range mcpTools {
+		if seen[tl.Name] {
+			t.Fatalf("ferramenta duplicada: %s", tl.Name)
+		}
+		seen[tl.Name] = true
+	}
+	if len(mcpTools) < 150 {
+		t.Fatalf("esperava o catálogo completo, veio %d", len(mcpTools))
+	}
+	tl, _ := mcpFindTool("delete_product")
+	c, err := tl.Build(mcpArgs{"id": "123", "ids": []any{"4", "5"}, "session": "x"})
+	if err != nil || c.Path != "/catalog/products/123" || c.Query.Get("ids") != "4,5" || c.Body != nil {
+		t.Fatalf("delete_product: %+v %v", c, err)
+	}
+	tl, _ = mcpFindTool("create_product")
+	c, err = tl.Build(mcpArgs{"name": "Tenda", "price": 10.5, "session": "x"})
+	b := c.Body.(map[string]any)
+	if err != nil || c.Method != "POST" || b["name"] != "Tenda" || b["price"] != 10.5 || b["session"] != nil {
+		t.Fatalf("create_product: %+v %v", c, err)
+	}
+	tl, _ = mcpFindTool("call_video")
+	if _, err := tl.Build(mcpArgs{"id": "C1"}); err == nil {
+		t.Fatal("call_video sem action deveria falhar")
+	}
+}
