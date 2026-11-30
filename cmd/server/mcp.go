@@ -67,6 +67,8 @@ type mcpTool struct {
 	Destructive bool
 	NoSession   bool
 	Build       func(a mcpArgs) (mcpCall, error)
+	// Post ajusta a resposta JSON antes de ir ao modelo (ex.: preços em milésimos → {amount, currency}).
+	Post func(v any) any
 }
 
 // mcpArgs são os argumentos de uma chamada de ferramenta, com leitura tolerante
@@ -1085,6 +1087,9 @@ func (s *server) mcpRunTool(r *http.Request, t mcpTool, a mcpArgs, sc mcpScope) 
 	text := strings.TrimSpace(string(body))
 	var v any
 	if json.Unmarshal(body, &v) == nil {
+		if t.Post != nil && status < 400 {
+			v = t.Post(v)
+		}
 		text = mcpJSON(v)
 	}
 	if text == "" {

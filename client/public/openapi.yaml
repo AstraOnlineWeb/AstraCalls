@@ -4219,6 +4219,7 @@ paths:
                 style: { type: string, enum: [text, charge], description: "charge = cartão de cobrança nativo" }
                 keyType: { type: string, enum: [CPF, CNPJ, EMAIL, PHONE, EVP], description: "tipo da chave (charge); deduzido se ausente" }
                 footer: { type: string, description: "rodapé do cartão (charge)" }
+                currency: { type: string, enum: [BRL], default: BRL, description: "Moeda (ISO 4217). Pix só liquida em reais: outra moeda é recusada com 400" }
                 items:
                   type: array
                   description: "itens da cobrança (charge); sem itens vira um item 'Cobrança' com o amount"
@@ -4536,6 +4537,7 @@ paths:
                 reference: { type: string, description: "código de referência (padrão: gerado)" }
                 body: { type: string }
                 footer: { type: string }
+                currency: { type: string, enum: [BRL], default: BRL, description: "Moeda (ISO 4217). Pix só liquida em reais: outra moeda é recusada com 400" }
             example:
               to: "5561999999999"
               items: [{ productId: "28935733206126350", name: "Fone Bluetooth", amount: 199.90, quantity: 1 }]

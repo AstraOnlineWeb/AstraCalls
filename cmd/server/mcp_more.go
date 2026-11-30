@@ -23,6 +23,8 @@ type mcpRoute struct {
 	required          []string
 	query             []string // GET/DELETE: argumentos que vão na query
 	destructive       bool
+	pre               func(a mcpArgs) error // normaliza/valida os argumentos antes de montar a chamada
+	post              func(v any) any       // ajusta a resposta
 }
 
 var mcpPathParam = regexp.MustCompile(`\{([a-zA-Z]+)\}`)
@@ -56,8 +58,13 @@ func (rt mcpRoute) tool() mcpTool {
 	return mcpTool{
 		Name: rt.name, Title: rt.title, Description: rt.desc,
 		Props: props, Required: required,
-		ReadOnly: rt.method == "GET", Destructive: rt.destructive,
+		ReadOnly: rt.method == "GET", Destructive: rt.destructive, Post: rt.post,
 		Build: func(a mcpArgs) (mcpCall, error) {
+			if rt.pre != nil {
+				if err := rt.pre(a); err != nil {
+					return mcpCall{}, err
+				}
+			}
 			for _, r := range required {
 				if _, err := a.need(r); err != nil {
 					if _, isList := a[r].([]any); !isList {
@@ -188,13 +195,13 @@ var mcpMoreRoutes = []mcpRoute{
 		props:    mp("to", argTo, "flowId", pStr("ID do formulário."), "body", pStr("Texto."), "cta", pStr("Texto do botão.")),
 		required: []string{"to", "flowId"}},
 	{name: "send_pix", title: "Enviar cobrança Pix", method: "POST", path: "/messages/pix",
-		desc: "Envia cobrança Pix (Copia e Cola / BR Code) com botão de copiar.",
+		desc: "Envia cobrança Pix (Copia e Cola / BR Code) com botão de copiar. Valores em {amount, currency} com amount em reais (250.00); só BRL.",
 		props: mp("to", argTo, "key", pStr("Chave Pix."), "keyType", pStr("Tipo da chave: CPF, CNPJ, PHONE, EMAIL ou EVP (aleatória); opcional, é deduzido."),
-			"amount", pNum("Valor em reais."), "merchantName", pStr("Nome do recebedor."), "merchantCity", pStr("Cidade do recebedor."),
+			"amount", pPixMoney("Valor da cobrança."), "currency", argPixCurrency, "merchantName", pStr("Nome do recebedor."), "merchantCity", pStr("Cidade do recebedor."),
 			"description", pStr("Descrição (opcional)."), "txid", pStr("Identificador (opcional)."), "code", pStr("BR Code pronto (alternativa à chave)."),
 			"style", pStr("\"charge\" = cartão de cobrança nativo (WhatsApp Business); vazio = mensagem com botão copiar."), "footer", pStr("Rodapé."),
-			"items", argObjList("Itens (estilo cobrança): [{name, amount, quantity, productId?}].")),
-		required: []string{"to"}},
+			"items", argMoneyItems),
+		required: []string{"to"}, pre: mcpPixMoneyIn},
 	{name: "send_product", title: "Enviar produto (imagem)", method: "POST", path: "/messages/product",
 		desc: "Envia um produto como imagem + legenda formatada (preço, link). Funciona em qualquer conta.",
 		props: mp("to", argTo, "title", pStr("Nome do produto."), "description", pStr("Descrição."), "price", pNum("Preço."), "salePrice", pNum("Preço promocional."),
@@ -214,21 +221,22 @@ var mcpMoreRoutes = []mcpRoute{
 
 	// ----- catálogo (WhatsApp Business) -----
 	{name: "list_catalog", title: "Listar catálogo", method: "GET", path: "/catalog",
-		desc:  "Lista os produtos do catálogo da conta WhatsApp Business.",
-		props: mp("limit", argLimit, "cursor", pStr("Cursor da próxima página.")), query: []string{"limit", "cursor"}},
+		desc:  "Lista os produtos do catálogo da conta WhatsApp Business. price e salePrice vêm como {amount, currency}, com amount na unidade principal da moeda (250.00 = R$ 250,00); o valor bruto do WhatsApp (milésimos) fica em priceAmount1000.",
+		props: mp("limit", argLimit, "cursor", pStr("Cursor da próxima página.")), query: []string{"limit", "cursor"}, post: mcpCatalogMoneyOut},
 	{name: "get_product", title: "Ver produto", method: "GET", path: "/catalog/products/{id}",
-		desc:  "Consulta um produto do catálogo e a situação da análise do WhatsApp.",
-		props: mp("id", argProductID, "by", pEnum("Buscar por id (padrão) ou retailerId.", "id", "retailerId")), query: []string{"by"}},
+		desc:  "Consulta um produto do catálogo e a situação da análise do WhatsApp. price e salePrice vêm como {amount, currency} (amount na unidade principal: 250.00 = R$ 250,00); o bruto em milésimos fica em priceAmount1000.",
+		props: mp("id", argProductID, "by", pEnum("Buscar por id (padrão) ou retailerId.", "id", "retailerId")), query: []string{"by"}, post: mcpCatalogMoneyOut},
 	{name: "create_product", title: "Cadastrar produto", method: "POST", path: "/catalog/products",
-		desc: "Cadastra um produto no catálogo (passa pela análise do WhatsApp).",
-		props: mp("name", pStr("Nome."), "description", pStr("Descrição."), "price", pNum("Preço."), "salePrice", pNum("Preço promocional."),
-			"currency", pStr("Moeda (padrão BRL)."), "retailerId", pStr("Código do produto (SKU)."), "url", pStr("Link."), "isHidden", pBool("Cadastrar oculto."),
+		desc: "Cadastra um produto no catálogo (passa pela análise do WhatsApp). Preços em {amount, currency}, amount na unidade principal (250.00 = R$ 250,00).",
+		props: mp("name", pStr("Nome."), "description", pStr("Descrição."), "price", pMoney("Preço."), "salePrice", pMoney("Preço promocional (opcional, mesma moeda)."),
+			"retailerId", pStr("Código do produto (SKU)."), "url", pStr("Link."), "isHidden", pBool("Cadastrar oculto."),
 			"imageUrls", pList("URLs das imagens."), "images", pList("Imagens em base64."), "originCountryCode", pStr("País de origem (ex.: BR).")),
-		required: []string{"name"}},
+		required: []string{"name", "price"}, pre: mcpProductMoneyIn, post: mcpCatalogMoneyOut},
 	{name: "update_product", title: "Editar produto", method: "PUT", path: "/catalog/products/{id}",
-		desc: "Edita um produto do catálogo (experimental).",
-		props: mp("id", argProductID, "name", pStr("Nome."), "description", pStr("Descrição."), "price", pNum("Preço."), "salePrice", pNum("Preço promocional."),
-			"currency", pStr("Moeda."), "retailerId", pStr("Código (SKU)."), "url", pStr("Link."), "isHidden", pBool("Oculto."), "imageUrls", pList("URLs das imagens."))},
+		desc: "Edita um produto do catálogo (experimental). Preços em {amount, currency}, amount na unidade principal (250.00 = R$ 250,00).",
+		props: mp("id", argProductID, "name", pStr("Nome."), "description", pStr("Descrição."), "price", pMoney("Preço."), "salePrice", pMoney("Preço promocional (mesma moeda)."),
+			"retailerId", pStr("Código (SKU)."), "url", pStr("Link."), "isHidden", pBool("Oculto."), "imageUrls", pList("URLs das imagens.")),
+		pre: mcpProductMoneyIn, post: mcpCatalogMoneyOut},
 	{name: "set_product_visibility", title: "Ocultar/mostrar produto", method: "PUT", path: "/catalog/products/{id}/visibility",
 		desc:  "Oculta ou mostra um produto do catálogo (experimental).",
 		props: mp("id", argProductID, "hidden", pBool("true oculta, false mostra.")), required: []string{"hidden"}},
@@ -250,10 +258,10 @@ var mcpMoreRoutes = []mcpRoute{
 		desc:  "Apaga coleção(ões) do catálogo.",
 		props: mp("id", pStr("ID da coleção."), "ids", pList("Outros IDs (opcional).")), query: []string{"ids"}},
 	{name: "charge_order", title: "Cobrar pedido", method: "POST", path: "/orders/{orderId}/charge",
-		desc: "Aceita um pedido recebido mandando a cobrança Pix (como \"Aceitar pedido\" do app).",
-		props: mp("orderId", pStr("ID do pedido (do webhook)."), "to", argPhone, "items", argObjList("Itens: [{name, amount, quantity, productId?}]."),
+		desc: "Aceita um pedido recebido mandando a cobrança Pix (como \"Aceitar pedido\" do app). Preço unitário de cada item em {amount, currency}, amount em reais (250.00); só BRL.",
+		props: mp("orderId", pStr("ID do pedido (do webhook)."), "to", argPhone, "items", argMoneyItems, "currency", argPixCurrency,
 			"key", pStr("Chave Pix."), "keyType", pStr("Tipo da chave."), "merchantName", pStr("Recebedor."), "reference", pStr("Referência."), "body", pStr("Texto."), "footer", pStr("Rodapé.")),
-		required: []string{"to", "items"}},
+		required: []string{"to", "items"}, pre: mcpPixMoneyIn},
 
 	// ----- status / stories -----
 	{name: "post_status_text", title: "Postar status de texto", method: "POST", path: "/status/text",

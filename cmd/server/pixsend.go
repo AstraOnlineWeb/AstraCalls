@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -148,9 +149,15 @@ func (s *server) handleSendPix(w http.ResponseWriter, r *http.Request) {
 		KeyType string          `json:"keyType"`
 		Footer  string          `json:"footer"`
 		Items   []pixChargeItem `json:"items"`
+		// Currency: Pix só liquida em reais; vazio = BRL, outra moeda = 400.
+		Currency string `json:"currency"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid body"})
+		return
+	}
+	if err := pixCurrencyCheck(b.Currency); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(b.Style), "charge") {
@@ -203,6 +210,15 @@ func (s *server) handleSendPix(w http.ResponseWriter, r *http.Request) {
 }
 
 // ===== cobrança nativa (review_and_pay) =====
+
+// pixCurrencyCheck: Pix só liquida em reais (BRL). Vazio = BRL.
+func pixCurrencyCheck(c string) error {
+	c = strings.ToUpper(strings.TrimSpace(c))
+	if c == "" || c == "BRL" {
+		return nil
+	}
+	return fmt.Errorf("moeda %s não suportada: Pix só liquida em reais (currency deve ser BRL)", c)
+}
 
 type pixChargeItem struct {
 	Name       string    `json:"name"`

@@ -843,9 +843,14 @@ func (s *server) handleOrderCharge(w http.ResponseWriter, r *http.Request) {
 		Reference    string          `json:"reference"`
 		Body         string          `json:"body"`
 		Footer       string          `json:"footer"`
+		Currency     string          `json:"currency"` // só BRL (Pix)
 	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.To) == "" || len(b.Items) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to e items obrigatórios"})
+		return
+	}
+	if err := pixCurrencyCheck(b.Currency); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	s.sendPixCharge(sess, w, r, pixChargeReq{
