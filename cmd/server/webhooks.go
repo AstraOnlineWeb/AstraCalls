@@ -26,11 +26,20 @@ type WebhookTarget struct {
 	Secret       string   `json:"secret,omitempty"` // nunca vai pra resposta da API (ver view)
 	Events       []string `json:"events,omitempty"` // vazio = todos
 	IgnoreGroups bool     `json:"ignoreGroups,omitempty"`
+	// IgnoreFromMe: não entrega mensagens enviadas pela própria conta (evita o
+	// agente responder a si mesmo).
+	IgnoreFromMe bool `json:"ignoreFromMe,omitempty"`
+	// SignatureFormat: "" = X-Webhook-Signature (sha256=<hex>); "standard-webhooks"
+	// = cabeçalhos webhook-id / webhook-timestamp / webhook-signature.
+	SignatureFormat string `json:"signatureFormat,omitempty"`
 }
 
 // wants diz se o evento passa pelo filtro deste webhook.
 func (t WebhookTarget) wants(event string, data any) bool {
 	if t.IgnoreGroups && isGroupWebhookEvent(event, data) {
+		return false
+	}
+	if t.IgnoreFromMe && isFromMeWebhookEvent(event, data) {
 		return false
 	}
 	if len(t.Events) == 0 {
@@ -52,7 +61,8 @@ func (t WebhookTarget) view() map[string]any {
 	}
 	return map[string]any{
 		"id": t.ID, "name": t.Name, "url": t.URL, "hasSecret": t.Secret != "",
-		"events": ev, "ignoreGroups": t.IgnoreGroups,
+		"events": ev, "ignoreGroups": t.IgnoreGroups, "ignoreFromMe": t.IgnoreFromMe,
+		"signatureFormat": t.signatureFormatView(),
 	}
 }
 
@@ -98,8 +108,9 @@ func (s *Session) loadWebhooks(row sessionRow) {
 }
 
 var (
-	errWebhookNotFound = errors.New("webhook not found")
-	errWebhookLimit    = errors.New("limite de webhooks por sessão atingido")
+	errWebhookNotFound  = errors.New("webhook not found")
+	errWebhookLimit     = errors.New("limite de webhooks por sessão atingido")
+	errWebhookBadFormat = errors.New(`signatureFormat deve ser "default" ou "standard-webhooks"`)
 )
 
 // updateWebhooks aplica fn na lista e persiste (serializado por sessão).
@@ -138,6 +149,37 @@ type webhookInput struct {
 	Secret       *string  `json:"secret"`
 	Events       []string `json:"events"`
 	IgnoreGroups *bool    `json:"ignoreGroups"`
+	IgnoreFromMe *bool    `json:"ignoreFromMe"`
+	// "standard-webhooks" | "default" ("" = default)
+	SignatureFormat *string `json:"signatureFormat"`
+}
+
+// normalizeSignatureFormat valida o signatureFormat ("" = padrão atual).
+func normalizeSignatureFormat(v string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "", "default", "hmac", "x-webhook-signature":
+		return "", true
+	case webhookFormatStandard, "standard", "standardwebhooks":
+		return webhookFormatStandard, true
+	}
+	return "", false
+}
+
+func (t WebhookTarget) signatureFormatView() string {
+	if t.SignatureFormat == "" {
+		return "default"
+	}
+	return t.SignatureFormat
+}
+
+// validate confere os campos que não dá para só aplicar.
+func (in webhookInput) validate() error {
+	if in.SignatureFormat != nil {
+		if _, ok := normalizeSignatureFormat(*in.SignatureFormat); !ok {
+			return errWebhookBadFormat
+		}
+	}
+	return nil
 }
 
 func (in webhookInput) apply(t *WebhookTarget, eventsSet bool) {
@@ -155,6 +197,12 @@ func (in webhookInput) apply(t *WebhookTarget, eventsSet bool) {
 	}
 	if in.IgnoreGroups != nil {
 		t.IgnoreGroups = *in.IgnoreGroups
+	}
+	if in.IgnoreFromMe != nil {
+		t.IgnoreFromMe = *in.IgnoreFromMe
+	}
+	if in.SignatureFormat != nil {
+		t.SignatureFormat, _ = normalizeSignatureFormat(*in.SignatureFormat)
 	}
 }
 
@@ -184,6 +232,9 @@ func decodeWebhookInput(r *http.Request) (webhookInput, bool, error) {
 		return webhookInput{}, false, err
 	}
 	_, eventsSet := raw["events"]
+	if err := in.validate(); err != nil {
+		return webhookInput{}, false, err
+	}
 	return in, eventsSet, nil
 }
 
@@ -215,7 +266,11 @@ func (s *server) handleCreateWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	in, eventsSet, err := decodeWebhookInput(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		msg := "invalid json"
+		if errors.Is(err, errWebhookBadFormat) {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 	var t WebhookTarget
@@ -250,7 +305,11 @@ func (s *server) handleUpdateWebhook(w http.ResponseWriter, r *http.Request) {
 	wid := r.PathValue("wid")
 	in, eventsSet, err := decodeWebhookInput(r)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		msg := "invalid json"
+		if errors.Is(err, errWebhookBadFormat) {
+			msg = err.Error()
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": msg})
 		return
 	}
 	if in.URL != nil && !validWebhookURL(strings.TrimSpace(*in.URL)) {
@@ -320,7 +379,7 @@ func (s *server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
 		"session": sess.id, "event": "test", "timestamp": time.Now().UnixMilli(),
 		"data": map[string]any{"webhookId": t.ID, "message": "teste de webhook do AstraCalls"},
 	})
-	code, err := whDeliver.post(t.URL, body, t.Secret)
+	code, err := whDeliver.post(whTarget{session: sess.id, hook: t.ID, url: t.URL, secret: t.Secret, format: t.SignatureFormat}, body)
 	res := map[string]any{"ok": err == nil && code >= 200 && code < 300, "status": code}
 	if err != nil {
 		res["error"] = err.Error()

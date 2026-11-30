@@ -298,6 +298,16 @@ components:
         secret: { type: string, description: "Assina cada entrega (X-Webhook-Signature: sha256=<hex>). Ausente = mantém; \"\" = remove." }
         events: { type: array, items: { type: string }, description: "Só entrega estes tipos (vazio = todos)", example: ["message"] }
         ignoreGroups: { type: boolean, description: "true = não entrega eventos de grupo" }
+        ignoreFromMe: { type: boolean, description: "true = não entrega mensagens enviadas pela própria conta (fromMe); evita o agente responder a si mesmo em loop" }
+        signatureFormat:
+          type: string
+          enum: [default, standard-webhooks]
+          default: default
+          description: |
+            default = X-Webhook-Signature: sha256=<hex> (HMAC-SHA256 do corpo com o secret).
+            standard-webhooks = padrão Standard Webhooks (standardwebhooks.com): cabeçalhos webhook-id (único por entrega, igual nas retentativas e no replay da DLQ),
+            webhook-timestamp (unix, segundos) e webhook-signature = "v1," + base64(HMAC-SHA256(chave, id + "." + timestamp + "." + corpo)),
+            com chave = base64-decode do que vem depois de "whsec_" no secret. O corpo assinado são exatamente os bytes enviados (Content-Type: application/json).
     WebhookItem:
       type: object
       properties:
@@ -307,6 +317,8 @@ components:
         hasSecret: { type: boolean, description: "o secret nunca é devolvido" }
         events: { type: array, items: { type: string } }
         ignoreGroups: { type: boolean }
+        ignoreFromMe: { type: boolean }
+        signatureFormat: { type: string, enum: [default, standard-webhooks] }
         status:
           type: object
           properties:
@@ -1870,7 +1882,7 @@ paths:
     get:
       tags: [Sessões]
       summary: Lista as chaves MCP da sessão
-      description: Chaves que conectam agentes de IA a este número pelo MCP (`/mcp`). A chave em si nunca é devolvida, só o prefixo. Para expor só parte das ferramentas, use `?toolsets=` na URL do MCP (ex.: `/mcp?toolsets=mensagens,loja,webhooks`). Grupos: mensagens, extras, status, campanhas, loja, chamadas, grupos, contatos, webhooks, admin.
+      description: 'Chaves que conectam agentes de IA a este número pelo MCP (`/mcp`). A chave em si nunca é devolvida, só o prefixo. Para expor só parte das ferramentas, use `?toolsets=` na URL do MCP (ex.: `/mcp?toolsets=mensagens,loja,webhooks`). Grupos: mensagens, extras, status, campanhas, loja, chamadas, grupos, contatos, webhooks, admin.'
       parameters:
         - { $ref: "#/components/parameters/Sid" }
       responses:

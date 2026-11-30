@@ -6,11 +6,13 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +55,8 @@ type whDLQItem struct {
 	LastError string          `json:"lastError"`
 	Attempts  int             `json:"attempts"`
 	CreatedAt int64           `json:"createdAt"`
+	MsgID     string          `json:"webhookMessageId,omitempty"` // webhook-id (Standard Webhooks): o mesmo no replay
+	format    string          // signatureFormat do webhook
 	secret    string          // não serializado (não vaza na listagem da DLQ); usado no replay p/ reassinar
 }
 
@@ -65,6 +69,28 @@ func signBody(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+const webhookFormatStandard = "standard-webhooks"
+
+// standardWebhookSignature assina no padrão Standard Webhooks
+// (standardwebhooks.com): "v1," + base64(HMAC-SHA256(chave, id.timestamp.corpo)).
+// A chave é o base64 do que vem depois de "whsec_"; um secret que não seja
+// base64 é usado como bytes crus. Sem secret = sem assinatura.
+func standardWebhookSignature(secret, msgID, ts string, body []byte) string {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return ""
+	}
+	raw := strings.TrimPrefix(secret, "whsec_")
+	key, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		key = []byte(raw)
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(msgID + "." + ts + "."))
+	mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 type whCircuit struct {
@@ -94,6 +120,8 @@ var whDeliver = &webhookDeliverer{
 // DLQ continua por sessão, com o webhookId em cada item.
 type whTarget struct {
 	session, hook, url, secret string
+	format                     string // "" (X-Webhook-Signature) | "standard-webhooks"
+	msgID                      string // id da entrega; gerado no deliver, igual nas retentativas
 }
 
 func (t whTarget) key() string { return whKey(t.session, t.hook) }
@@ -109,6 +137,9 @@ func whNewID() string {
 // deliver entrega (assíncrono) um evento já serializado ao webhook, com
 // retry/circuit breaker/DLQ.
 func (d *webhookDeliverer) deliver(t whTarget, event string, body []byte) {
+	if t.msgID == "" {
+		t.msgID = "msg_" + whNewID()
+	}
 	d.mu.Lock()
 	c := d.circuits[t.key()]
 	if c == nil {
@@ -136,7 +167,7 @@ func (d *webhookDeliverer) attempt(t whTarget, event string, body []byte) {
 		if delay := whBackoff[i]; delay > 0 {
 			time.Sleep(delay)
 		}
-		code, err := d.post(t.url, body, t.secret)
+		code, err := d.post(t, body)
 		if err == nil && code >= 200 && code < 300 {
 			d.onSuccess(t)
 			return
@@ -150,13 +181,23 @@ func (d *webhookDeliverer) attempt(t whTarget, event string, body []byte) {
 	d.onFailure(t, event, body, lastErr)
 }
 
-func (d *webhookDeliverer) post(url string, body []byte, secret string) (int, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url, bytes.NewReader(body))
+func (d *webhookDeliverer) post(t whTarget, body []byte) (int, error) {
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, t.url, bytes.NewReader(body))
 	if err != nil {
 		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if sig := signBody(secret, body); sig != "" {
+	if t.format == webhookFormatStandard {
+		if t.msgID == "" {
+			t.msgID = "msg_" + whNewID()
+		}
+		ts := strconv.FormatInt(time.Now().Unix(), 10)
+		req.Header.Set("webhook-id", t.msgID)
+		req.Header.Set("webhook-timestamp", ts)
+		if sig := standardWebhookSignature(t.secret, t.msgID, ts, body); sig != "" {
+			req.Header.Set("webhook-signature", sig)
+		}
+	} else if sig := signBody(t.secret, body); sig != "" {
 		req.Header.Set("X-Webhook-Signature", sig)
 	}
 	resp, err := d.client.Do(req)
@@ -204,6 +245,7 @@ func (d *webhookDeliverer) pushDLQ(t whTarget, event string, body []byte, lastEr
 		ID: whNewID(), WebhookID: t.hook, Event: event, URL: t.url,
 		Body: append(json.RawMessage(nil), body...), LastError: lastErr,
 		Attempts: attempts, CreatedAt: time.Now().UnixMilli(), secret: t.secret,
+		MsgID: t.msgID, format: t.format,
 	}
 	d.mu.Lock()
 	q := d.dlq[t.session]
@@ -264,7 +306,7 @@ func (d *webhookDeliverer) dlqReplay(sessionID, id string) error {
 	}
 	d.dlq[sessionID] = append(q[:idx:idx], q[idx+1:]...)
 	d.mu.Unlock()
-	d.deliver(whTarget{session: sessionID, hook: item.WebhookID, url: item.URL, secret: item.secret}, item.Event, item.Body)
+	d.deliver(whTarget{session: sessionID, hook: item.WebhookID, url: item.URL, secret: item.secret, format: item.format, msgID: item.MsgID}, item.Event, item.Body)
 	return nil
 }
 

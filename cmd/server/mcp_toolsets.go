@@ -26,6 +26,8 @@ func webhookProps(extra ...any) map[string]any {
 		"secret", pStr("Segredo para assinar cada entrega (X-Webhook-Signature: sha256=<hex>). Omitir mantém; \"\" remove."),
 		"events", pList("Só entrega estes tipos de evento (vazio = todos). Ex.: message, call, receipt."),
 		"ignoreGroups", pBool("true = não entrega eventos de grupo."),
+		"ignoreFromMe", pBool("true = não entrega mensagens enviadas pela própria conta (evita o agente responder a si mesmo)."),
+		"signatureFormat", pEnum("Formato da assinatura: default (X-Webhook-Signature: sha256=<hex>) ou standard-webhooks (webhook-id, webhook-timestamp, webhook-signature v1; secret whsec_...).", "default", "standard-webhooks"),
 	)
 	for i := 0; i+1 < len(extra); i += 2 {
 		m[fmt.Sprint(extra[i])] = extra[i+1]

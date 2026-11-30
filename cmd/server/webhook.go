@@ -37,8 +37,22 @@ func (s *Session) dispatchWebhook(event string, data any) {
 		}
 		// Entrega confiável (retry/backoff + circuit breaker + DLQ) + assinatura HMAC
 		// opcional (X-Webhook-Signature) quando o webhook tem secret.
-		whDeliver.deliver(whTarget{session: s.id, hook: h.ID, url: h.URL, secret: h.Secret}, event, body)
+		whDeliver.deliver(whTarget{session: s.id, hook: h.ID, url: h.URL, secret: h.Secret, format: h.SignatureFormat}, event, body)
 	}
+}
+
+// isFromMeWebhookEvent diz se o evento é uma mensagem enviada pela própria
+// conta (fromMe), para o filtro ignoreFromMe.
+func isFromMeWebhookEvent(event string, data any) bool {
+	if event != "message" {
+		return false
+	}
+	m, ok := data.(map[string]any)
+	if !ok {
+		return false
+	}
+	me, _ := m["fromMe"].(bool)
+	return me
 }
 
 // isGroupWebhookEvent diz se o evento é de um GRUPO: group_participants sempre;
