@@ -1870,7 +1870,7 @@ paths:
     get:
       tags: [Sessões]
       summary: Lista as chaves MCP da sessão
-      description: Chaves que conectam agentes de IA a este número pelo MCP (`/mcp`). A chave em si nunca é devolvida, só o prefixo.
+      description: Chaves que conectam agentes de IA a este número pelo MCP (`/mcp`). A chave em si nunca é devolvida, só o prefixo. Para expor só parte das ferramentas, use `?toolsets=` na URL do MCP (ex.: `/mcp?toolsets=mensagens,loja,webhooks`). Grupos: mensagens, extras, status, campanhas, loja, chamadas, grupos, contatos, webhooks, admin.
       parameters:
         - { $ref: "#/components/parameters/Sid" }
       responses:

@@ -42,6 +42,7 @@ type mcpKey struct {
 type mcpScope struct {
 	SessionID string
 	ReadOnly  bool
+	Toolsets  map[string]bool // ?toolsets=loja,mensagens; nil = todas
 }
 
 func (sc mcpScope) scoped() bool { return sc.SessionID != "" }

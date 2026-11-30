@@ -889,7 +889,7 @@ func (t mcpTool) descriptor(sc mcpScope) map[string]any {
 
 // allowed diz se a ferramenta está liberada para o escopo da conexão.
 func (t mcpTool) allowed(sc mcpScope) bool {
-	return !sc.ReadOnly || t.ReadOnly
+	return (!sc.ReadOnly || t.ReadOnly) && t.inToolsets(sc.Toolsets)
 }
 
 func mcpFindTool(name string) (mcpTool, bool) {
@@ -935,6 +935,12 @@ func (s *server) serveMCP(w http.ResponseWriter, r *http.Request, sc mcpScope) {
 		w.Header().Set("Allow", "POST")
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "use POST (MCP Streamable HTTP)"})
 		return
+	}
+	if ts, err := mcpParseToolsets(r.URL.Query().Get("toolsets")); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	} else {
+		sc.Toolsets = ts
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, mcpMaxBody))
 	if err != nil {
