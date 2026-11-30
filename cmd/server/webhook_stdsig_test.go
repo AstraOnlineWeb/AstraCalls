@@ -4,9 +4,11 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -92,5 +94,64 @@ func TestWebhookIgnoreFromMeAndFormatInput(t *testing.T) {
 	webhookInput{SignatureFormat: &def}.apply(&tg, false)
 	if tg.SignatureFormat != "" || tg.view()["signatureFormat"] != "default" {
 		t.Fatal("default deveria limpar")
+	}
+}
+
+func TestWebhookBodyFormats(t *testing.T) {
+	at := time.Date(2026, 11, 30, 14, 56, 0, 0, time.UTC)
+	data := map[string]any{"id": "X", "chat": "5561@s.whatsapp.net", "fromMe": false}
+	raw, _ := webhookBody(webhookFormatStandard, "S1", "message", at, data)
+	var std map[string]any
+	_ = json.Unmarshal(raw, &std)
+	d, _ := std["data"].(map[string]any)
+	if len(std) != 3 || std["type"] != "message" || std["timestamp"] != "2026-11-30T14:56:00Z" || d["session"] != "S1" || d["id"] != "X" {
+		t.Fatalf("envelope standard: %s", raw)
+	}
+	if _, ok := data["session"]; ok {
+		t.Fatal("não pode alterar o data original (vai para outros webhooks)")
+	}
+	raw, _ = webhookBody("", "S1", "message", at, data)
+	var def map[string]any
+	_ = json.Unmarshal(raw, &def)
+	if def["event"] != "message" || def["session"] != "S1" || def["timestamp"] != float64(at.UnixMilli()) || def["type"] != nil {
+		t.Fatalf("default mudou: %s", raw)
+	}
+	type st struct {
+		A int `json:"a"`
+	}
+	raw, _ = webhookBody(webhookFormatStandard, "S1", "x", at, st{A: 1})
+	if !strings.Contains(string(raw), `"a":1`) || !strings.Contains(string(raw), `"session":"S1"`) {
+		t.Fatalf("struct: %s", raw)
+	}
+	if !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]*$`).MatchString("msg_" + whNewID()) {
+		t.Fatal("webhook-id fora do padrão")
+	}
+}
+
+func TestTestWebhookReturnsReceiverBody(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(b, &got)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(400)
+		_, _ = w.Write([]byte(`{"error":"corpo inválido"}`))
+	}))
+	defer srv.Close()
+	sess := &Session{id: "S9", webhooks: []WebhookTarget{{ID: "h1", URL: srv.URL, SignatureFormat: webhookFormatStandard, Secret: "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"}}}
+	sv := &server{}
+	req := httptest.NewRequest("POST", "/api/sessions/S9/webhooks/h1/test", nil)
+	req.SetPathValue("sid", "S9")
+	req.SetPathValue("wid", "h1")
+	rec := httptest.NewRecorder()
+	sv.testWebhookFor(rec, req, sess)
+	var res map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	resp, _ := res["response"].(map[string]any)
+	if res["ok"] != false || res["status"] != float64(400) || resp["error"] != "corpo inválido" {
+		t.Fatalf("resposta do teste: %s", rec.Body.String())
+	}
+	if got["type"] != "test" || got["data"].(map[string]any)["session"] != "S9" {
+		t.Fatalf("receptor recebeu: %v", got)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -167,7 +168,7 @@ func (d *webhookDeliverer) attempt(t whTarget, event string, body []byte) {
 		if delay := whBackoff[i]; delay > 0 {
 			time.Sleep(delay)
 		}
-		code, err := d.post(t, body)
+		code, _, err := d.post(t, body)
 		if err == nil && code >= 200 && code < 300 {
 			d.onSuccess(t)
 			return
@@ -181,10 +182,11 @@ func (d *webhookDeliverer) attempt(t whTarget, event string, body []byte) {
 	d.onFailure(t, event, body, lastErr)
 }
 
-func (d *webhookDeliverer) post(t whTarget, body []byte) (int, error) {
+// post faz uma entrega e devolve o status e o início do corpo da resposta.
+func (d *webhookDeliverer) post(t whTarget, body []byte) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, t.url, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if t.format == webhookFormatStandard {
@@ -202,11 +204,15 @@ func (d *webhookDeliverer) post(t whTarget, body []byte) (int, error) {
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	_ = resp.Body.Close()
-	return resp.StatusCode, nil
+	defer resp.Body.Close()
+	rb, _ := io.ReadAll(io.LimitReader(resp.Body, whRespPreview))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)) // reaproveita a conexão
+	return resp.StatusCode, rb, nil
 }
+
+const whRespPreview = 4 << 10 // até 4 KB do corpo da resposta (diagnóstico)
 
 func (d *webhookDeliverer) onSuccess(t whTarget) {
 	d.mu.Lock()

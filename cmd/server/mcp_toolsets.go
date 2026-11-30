@@ -27,7 +27,7 @@ func webhookProps(extra ...any) map[string]any {
 		"events", pList("Só entrega estes tipos de evento (vazio = todos). Ex.: message, call, receipt."),
 		"ignoreGroups", pBool("true = não entrega eventos de grupo."),
 		"ignoreFromMe", pBool("true = não entrega mensagens enviadas pela própria conta (evita o agente responder a si mesmo)."),
-		"signatureFormat", pEnum("Formato da assinatura: default (X-Webhook-Signature: sha256=<hex>) ou standard-webhooks (webhook-id, webhook-timestamp, webhook-signature v1; secret whsec_...).", "default", "standard-webhooks"),
+		"signatureFormat", pEnum("Formato da assinatura: default (X-Webhook-Signature: sha256=<hex>) ou standard-webhooks (webhook-id, webhook-timestamp, webhook-signature v1; secret whsec_...; corpo {type, timestamp ISO, data}).", "default", "standard-webhooks"),
 	)
 	for i := 0; i+1 < len(extra); i += 2 {
 		m[fmt.Sprint(extra[i])] = extra[i+1]
@@ -47,7 +47,7 @@ var mcpWebhookRoutes = []mcpRoute{
 	{name: "delete_webhook", title: "Apagar webhook", method: "DELETE", path: "/webhooks/{wid}", destructive: true,
 		desc: "Remove um webhook.", props: mp("wid", argWebhookID)},
 	{name: "test_webhook", title: "Testar webhook", method: "POST", path: "/webhooks/{wid}/test",
-		desc: "Envia um evento de teste ao webhook e devolve a resposta dele.", props: mp("wid", argWebhookID)},
+		desc: "Envia um evento de teste ao webhook (mesmo formato e assinatura) e devolve o status e o corpo da resposta do receptor.", props: mp("wid", argWebhookID)},
 	{name: "get_webhook_status", title: "Saúde dos webhooks", method: "GET", path: "/webhooks/status",
 		desc: "Entregas, falhas e pausas dos webhooks da sessão."},
 	{name: "list_webhook_dlq", title: "Entregas que falharam", method: "GET", path: "/webhooks/dlq",

@@ -308,6 +308,8 @@ components:
             standard-webhooks = padrão Standard Webhooks (standardwebhooks.com): cabeçalhos webhook-id (único por entrega, igual nas retentativas e no replay da DLQ),
             webhook-timestamp (unix, segundos) e webhook-signature = "v1," + base64(HMAC-SHA256(chave, id + "." + timestamp + "." + corpo)),
             com chave = base64-decode do que vem depois de "whsec_" no secret. O corpo assinado são exatamente os bytes enviados (Content-Type: application/json).
+            Neste modo o corpo usa o envelope do padrão: {"type": "<evento>", "timestamp": "<ISO 8601>", "data": {...data..., "session": "<id>"}}.
+            No default o corpo continua {"session", "event", "timestamp" (ms), "data"}.
     WebhookItem:
       type: object
       properties:
@@ -5582,7 +5584,7 @@ paths:
     post:
       tags: [Webhook]
       summary: Envia um evento de teste
-      description: "Faz um POST com `event: test` na hora (sem retry/DLQ) e devolve o status HTTP que o endpoint respondeu."
+      description: "Faz um POST com o evento `test` na hora (sem retry/DLQ), no mesmo formato e assinatura do webhook, e devolve o status HTTP e o corpo (até 4 KB) que o endpoint respondeu."
       parameters:
         - { $ref: "#/components/parameters/Sid" }
         - { name: wid, in: path, required: true, schema: { type: string } }
@@ -5595,8 +5597,10 @@ paths:
                 type: object
                 properties:
                   ok: { type: boolean }
-                  status: { type: integer, example: 200 }
-                  error: { type: string }
+                  status: { type: integer, example: 400 }
+                  signatureFormat: { type: string, enum: [default, standard-webhooks] }
+                  response: { description: "Corpo da resposta do receptor (JSON, ou texto), até 4 KB", example: { error: "corpo inválido" } }
+                  error: { type: string, description: "Erro de rede (sem resposta)" }
   /api/sessions/{sid}/webhooks/status:
     get:
       tags: [Webhook]

@@ -370,19 +370,29 @@ func (s *server) handleTestWebhook(w http.ResponseWriter, r *http.Request) {
 	if sess == nil {
 		return
 	}
+	s.testWebhookFor(w, r, sess)
+}
+
+func (s *server) testWebhookFor(w http.ResponseWriter, r *http.Request, sess *Session) {
 	t, ok := sess.webhookByID(r.PathValue("wid"))
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": errWebhookNotFound.Error()})
 		return
 	}
-	body, _ := json.Marshal(map[string]any{
-		"session": sess.id, "event": "test", "timestamp": time.Now().UnixMilli(),
-		"data": map[string]any{"webhookId": t.ID, "message": "teste de webhook do AstraCalls"},
-	})
-	code, err := whDeliver.post(whTarget{session: sess.id, hook: t.ID, url: t.URL, secret: t.Secret, format: t.SignatureFormat}, body)
-	res := map[string]any{"ok": err == nil && code >= 200 && code < 300, "status": code}
+	body, _ := webhookBody(t.SignatureFormat, sess.id, "test", time.Now(),
+		map[string]any{"webhookId": t.ID, "message": "teste de webhook do AstraCalls"})
+	code, resp, err := whDeliver.post(whTarget{session: sess.id, hook: t.ID, url: t.URL, secret: t.Secret, format: t.SignatureFormat}, body)
+	res := map[string]any{"ok": err == nil && code >= 200 && code < 300, "status": code, "signatureFormat": t.signatureFormatView()}
 	if err != nil {
 		res["error"] = err.Error()
+	}
+	if len(resp) > 0 { // corpo da resposta do receptor (até 4 KB), para diagnóstico
+		var js any
+		if json.Unmarshal(resp, &js) == nil {
+			res["response"] = js
+		} else {
+			res["response"] = strings.ToValidUTF8(string(resp), "")
+		}
 	}
 	writeJSON(w, http.StatusOK, res)
 }
