@@ -208,7 +208,7 @@ var mcpMoreRoutes = []mcpRoute{
 			"currency", pStr("Moeda (padrão BRL)."), "url", pStr("Link do produto."), "imageUrl", pStr("URL da imagem."), "image", pStr("Imagem em base64."), "footer", pStr("Rodapé.")),
 		required: []string{"to", "title"}},
 	{name: "send_product_native", title: "Enviar produto do catálogo", method: "POST", path: "/messages/product-native",
-		desc: "Envia um produto NATIVO do catálogo do WhatsApp Business (card com botão Ver).",
+		desc: "Envia um produto NATIVO do catálogo do WhatsApp Business (card com foto, nome, preço e botão Ver). Basta o productId: foto, título, descrição e preço vêm do catálogo da conta; os campos opcionais só sobrescrevem.",
 		props: mp("to", argTo, "productId", argProductID, "businessJid", pStr("Dono do catálogo (opcional; padrão: esta conta)."), "title", pStr("Título (opcional)."),
 			"description", pStr("Descrição (opcional)."), "price", pNum("Preço (opcional)."), "currency", pStr("Moeda."), "imageUrl", pStr("URL da imagem (opcional).")),
 		required: []string{"to", "productId"}},

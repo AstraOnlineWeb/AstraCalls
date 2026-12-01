@@ -617,20 +617,33 @@ func (s *server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
 		return
 	}
-	want := strings.TrimSpace(r.PathValue("id"))
-	byRetailer := r.URL.Query().Get("by") == "retailerId"
+	raw, err := sess.bizLookupProduct(r.Context(), jid, strings.TrimSpace(r.PathValue("id")), r.URL.Query().Get("by") == "retailerId")
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	if raw != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(raw)
+		return
+	}
+	writeJSON(w, http.StatusNotFound, map[string]string{"error": "produto não encontrado no catálogo"})
+}
+
+// bizLookupProduct procura um produto no catálogo de jid por id (ou retailerId).
+// Devolve nil, nil quando não acha.
+func (s *Session) bizLookupProduct(ctx context.Context, jid, want string, byRetailer bool) (json.RawMessage, error) {
 	after := ""
 	for page := 0; page < 20; page++ { // até 2000 produtos
 		pc := map[string]any{"jid": jid, "limit": "100", "width": "100", "height": "100", "allow_shop_source": false}
 		if after != "" {
 			pc["after"] = after
 		}
-		data, err := sess.bizGraphQL(r.Context(), bizDocFetchCatalog, map[string]any{
+		data, err := s.bizGraphQL(ctx, bizDocFetchCatalog, map[string]any{
 			"request": map[string]any{"product_catalog": pc, "platform": "WEB"},
 		})
 		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-			return
+			return nil, err
 		}
 		var cat struct {
 			ProductCatalog struct {
@@ -650,9 +663,7 @@ func (s *server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			if (!byRetailer && p.ID == want) || (byRetailer && p.RetailerID != nil && *p.RetailerID == want) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write(raw)
-				return
+				return raw, nil
 			}
 		}
 		after = cat.ProductCatalog.Paging.After
@@ -660,7 +671,23 @@ func (s *server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 	}
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "produto não encontrado no catálogo"})
+	return nil, nil
+}
+
+// bizCatalogProduct: campos do produto do catálogo usados no card nativo.
+type bizCatalogProduct struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Price       *string `json:"price"`
+	SalePrice   *string `json:"sale_price"`
+	Currency    *string `json:"currency"`
+	RetailerID  *string `json:"retailer_id"`
+	URL         *string `json:"url"`
+	Media       struct {
+		Images []struct {
+			Original string `json:"original_image_url"`
+		} `json:"images"`
+	} `json:"media"`
 }
 
 // ---- coleções, visibilidade, carrinho (fluxo do dono, doc_ids do WA Web via Cobalt) ----
