@@ -2,6 +2,73 @@
 
 Todas as mudanças relevantes do AstraCalls.
 
+## v1.1.8 — 2026-12-02
+
+Foco em **loja e automação**: cadastro de produtos e coleções no catálogo, pedidos com
+cobrança, card de produto completo só com o ID, **MCP com toda a API** (164 ferramentas,
+grupos por `?toolsets=`, valores em `{amount, currency}`), webhooks no padrão **Standard
+Webhooks**, figurinha com som e, nas ligações, roster de atendentes, transferência
+direcionada, consulta e fila.
+
+### 🛍️ Catálogo e pedidos (conta Business)
+
+- **Cadastrar e listar produtos** pela API, pelo mesmo fluxo do dono no app
+  (`POST/GET /catalog/products`). O produto aparece no app e passa pela análise do WhatsApp;
+  `GET /catalog/products/{id}` mostra a situação (`status_info`: APPROVED, PENDING...).
+- Cria o catálogo da conta quando ainda não existe.
+- **Coleções:** listar, criar, apagar e adicionar produto. **Carrinho** on/off.
+  Ocultar produto e renomear coleção são experimentais.
+- **Editar e apagar produto: experimentais** (o WhatsApp ainda recusa em parte das contas).
+- **Pedidos:** o pedido do cliente chega no webhook (`order`); a loja aceita com
+  `POST /orders/{id}/charge` (cobrança ligada ao pedido) e a confirmação do cliente chega
+  como `orderUpdate`, completada pela cobrança citada quando o WhatsApp não repete os dados.
+  `GET /orders` saiu (o WhatsApp não responde mais).
+- **Card de produto nativo completo só com o `productId`:** foto, nome, descrição e preço
+  vêm do catálogo da conta (antes chegava em branco sem esses campos).
+
+### 🤖 MCP
+
+- **Toda a API no MCP:** 164 ferramentas (catálogo, produtos, coleções, canais, status,
+  comunidades, perfil, privacidade, agendamento, campanhas, controle de chamadas e webhooks).
+- **`?toolsets=`** na URL do MCP expõe só os grupos pedidos: mensagens, extras, status,
+  campanhas, loja, chamadas, grupos, contatos, webhooks, admin
+  (ex.: `/mcp?toolsets=loja,mensagens`).
+- **Dinheiro padronizado:** todo valor vai como `{amount, currency}` (decimal na unidade
+  principal, ISO 4217) em `list_catalog`, `get_product`, `create_product`, `update_product`,
+  `charge_order` e `send_pix`. O valor bruto do WhatsApp fica só em `priceAmount1000`.
+- `send_pix` e `charge_order` (e os endpoints REST de Pix e cobrança) aceitam `currency`
+  (padrão BRL) e recusam outra moeda com erro claro.
+
+### 🔔 Webhooks
+
+- **`signatureFormat: "standard-webhooks"`:** cabeçalhos `webhook-id`, `webhook-timestamp`,
+  `webhook-signature` (v1, segredo `whsec_...`) e corpo `{type, timestamp, data}`. O mesmo
+  `webhook-id` se mantém nas novas tentativas e no reenvio da fila de falhas. O formato
+  padrão não mudou.
+- **`ignoreFromMe`:** não entrega as mensagens enviadas pela própria conta (evita o agente
+  responder a si mesmo).
+- **Testar webhook** devolve o status e o corpo da resposta do receptor.
+
+### 📞 Ligações (atendentes)
+
+- **Roster de atendentes** (`GET /calls/agents`) e **transferência direcionada** com o nome
+  de quem transfere.
+- **Fila FIFO:** transferência sem destino toca um atendente por vez; o atendimento fica
+  travado em quem pegou (sem dois donos).
+- **Consulta** (transferência atendida: fala com o colega antes de passar), **música de
+  espera própria** por conta e **modo reload-safe** (recarregar a página não derruba a
+  ligação). Consulta e fila: experimentais, ainda não validadas em ligação real.
+
+### 💬 Mensagens
+
+- **Figurinha com som** (`POST /messages/sound-sticker`, só conversa individual); imagem
+  estática vira WebP animado de 1 quadro. Experimental.
+
+### 🔧 CI
+
+- Build da imagem (amd64 + arm64) nos runners Ubicloud, sem depender de artefatos do
+  GitHub Actions.
+
 ## v1.1.7 — 2026-11-24
 
 Foco em **anti-ban e notificações**: o celular volta a notificar com a API conectada, os
