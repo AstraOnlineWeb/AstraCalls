@@ -49,6 +49,14 @@ direcionada, consulta e fila.
   responder a si mesmo).
 - **Testar webhook** devolve o status e o corpo da resposta do receptor.
 
+### 💬 Chatwoot
+
+- **"Refletir mensagens enviadas pela API" passa a funcionar:** o WhatsApp não devolve
+  cópia do que a própria API envia, então a nota não aparecia. Agora ela é criada no envio,
+  com o título "🤖 Enviado pela API"; botões e listas viram um resumo legível.
+- As notas espelhadas (API e aparelho) entram no **último ticket** do contato, mesmo
+  resolvido, sem abrir conversa nova nem reabrir o ticket.
+
 ### 📞 Ligações (atendentes)
 
 - **Roster de atendentes** (`GET /calls/agents`) e **transferência direcionada** com o nome
