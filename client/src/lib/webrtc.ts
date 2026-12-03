@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { apiPost } from "./api";
 import { setupVideoChannel } from "./call/video-channel";
 import { videoSupported } from "./call/video-codec";
@@ -40,10 +41,29 @@ export const openCall = async (
     console.warn("video requested but WebCodecs/insertable-streams unsupported; audio only");
   }
 
-  const localStream = await navigator.mediaDevices.getUserMedia({
-    audio: micDeviceId ? { deviceId: { exact: micDeviceId } } : true,
-    video: wantVideo ? cameraConstraints(opts.camDeviceId) : false,
-  });
+  const audioC: MediaTrackConstraints | boolean = micDeviceId ? { deviceId: { exact: micDeviceId } } : true;
+  let localStream: MediaStream;
+  let camOK = wantVideo;
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({
+      audio: audioC,
+      video: wantVideo ? cameraConstraints(opts.camDeviceId) : false,
+    });
+  } catch (err) {
+    if (!wantVideo) throw err;
+    // Câmera ocupada (outro app/aba), sem permissão ou ausente: segue a chamada
+    // em WebRTC só com o microfone — o vídeo do contato continua chegando pelo
+    // canal h264. Antes caía para WebSocket (áudio-only) e a tela ficava preta.
+    console.warn("[webrtc] câmera indisponível — chamada segue sem a sua câmera", err);
+    const name = (err as { name?: string })?.name ?? "";
+    toast.warning(
+      name === "NotReadableError"
+        ? "Câmera em uso por outro programa ou aba. A ligação segue e você vê o vídeo do contato."
+        : "Não foi possível abrir a câmera. A ligação segue e você vê o vídeo do contato.",
+    );
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
+    camOK = false;
+  }
   const pc = new RTCPeerConnection({ iceServers: [] });
 
   // Áudio: uma track RTP Opus (nosso transporte). Só a track de áudio entra no
@@ -60,7 +80,7 @@ export const openCall = async (
   const video = setupVideoChannel(pc);
 
   // Estado da câmera local. Começa ligada só se a chamada nasceu em vídeo.
-  let camTrack: MediaStreamTrack | null = wantVideo ? localStream.getVideoTracks()[0] ?? null : null;
+  let camTrack: MediaStreamTrack | null = camOK ? localStream.getVideoTracks()[0] ?? null : null;
   const local: { stream: MediaStream | null } = { stream: null };
   if (camTrack) {
     local.stream = new MediaStream([camTrack]);
