@@ -459,6 +459,9 @@ func (s *Session) createCall(callID string, record bool) *call.CallManager {
 	ac.spies.OnChange = func(n int) { s.mgr.broker.emitCallSpy(s.id, callID, n) }
 	if record {
 		ac.recorder = newCallRecorder(callID, s.log, time.Now())
+		if s.getChatwoot().RecordVideo {
+			ac.recorder.enableVideo()
+		}
 	}
 	s.reg.add(callID, ac)
 	return cm
@@ -598,7 +601,11 @@ func (s *Session) wireCall(cm *call.CallManager, callID string) {
 	}
 	cm.OnPeerVideo = func(au []byte) {
 		ac, ok := s.reg.get(callID)
-		if !ok || ac.bridge == nil {
+		if !ok {
+			return
+		}
+		ac.recorder.writePeerVideo(au)
+		if ac.bridge == nil {
 			return
 		}
 		_ = ac.bridge.WriteVideo(au)
@@ -1169,7 +1176,7 @@ func (s *Session) finalizeRecording(ac *activeCall) {
 		if !ok {
 			return
 		}
-		s.onRecordingReady(callID, peer, path, seconds)
+		s.onRecordingReady(callID, peer, path, seconds, rec.finishedMP4, rec.finishedMP4N)
 	}()
 }
 

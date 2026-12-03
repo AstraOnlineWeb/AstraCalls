@@ -32,22 +32,34 @@ func recordingPublicURL(path string) string {
 
 // onRecordingReady é chamado quando o MP3 de uma chamada fica pronto. Dispara o
 // webhook da sessão e sobe o áudio no Chatwoot (se configurado).
-func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int) {
+func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int, videoPath string, videoSize int64) {
 	url := recordingPublicURL(path)
-	s.dispatchWebhook("recording", map[string]any{
+	payload := map[string]any{
 		"callId":  callID,
 		"to":      peerJID,
 		"url":     url,
 		"seconds": seconds,
-	})
+	}
+	if videoPath != "" {
+		payload["videoUrl"] = recordingPublicURL(videoPath)
+		payload["videoBytes"] = videoSize
+	}
+	s.dispatchWebhook("recording", payload)
 	if cfg := s.getChatwoot(); cfg.valid() && peerJID != "" {
-		s.chatwootUploadRecording(cfg, peerJID, path, seconds)
+		s.chatwootUploadRecording(cfg, peerJID, path, seconds, videoPath, videoSize)
 	}
 }
 
-// chatwootUploadRecording anexa o MP3 na conversa do número ligado como nota
-// privada (não é reenviado ao cliente).
-func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path string, seconds int) {
+// recordingVideoMaxUpload: acima disso o MP4 vai como link (limite de anexo do
+// Chatwoot é ~40 MB por padrão). WACALLS_RECORDING_VIDEO_MAX_MB ajusta.
+func recordingVideoMaxUpload() int64 {
+	mb := envInt("WACALLS_RECORDING_VIDEO_MAX_MB", 35)
+	return int64(mb) << 20
+}
+
+// chatwootUploadRecording anexa o MP3 (e o MP4, se houver) na conversa do número
+// ligado como nota privada (não é reenviado ao cliente).
+func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path string, seconds int, videoPath string, videoSize int64) {
 	jid, err := resolveRecipient(peerJID)
 	if err != nil {
 		return
@@ -70,7 +82,7 @@ func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path stri
 		s.log.Error("recording: ensure contact falhou", "err", err)
 		return
 	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
+	convID, err := cfg.ensureConversationOpt(contactID, sourceID, true)
 	if err != nil {
 		s.log.Error("recording: ensure conversation falhou", "err", err)
 		return
@@ -78,6 +90,22 @@ func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path stri
 	caption := "🎙️ Gravação da chamada · " + fmtDuration(seconds)
 	if err := cfg.postAttachment(convID, caption, filepath.Base(path), "audio/mpeg", data, cwPrivate, "", "", 0, nil); err != nil {
 		s.log.Error("recording: upload no chatwoot falhou", "err", err)
+	}
+	if videoPath == "" {
+		return
+	}
+	vcap := "🎥 Vídeo da chamada · " + fmtDuration(seconds)
+	if videoSize > 0 && videoSize <= recordingVideoMaxUpload() {
+		if vdata, err := os.ReadFile(videoPath); err == nil {
+			if err := cfg.postAttachment(convID, vcap, filepath.Base(videoPath), "video/mp4", vdata, cwPrivate, "", "", 0, nil); err == nil {
+				return
+			} else {
+				s.log.Warn("recording: upload do vídeo falhou, mandando link", "err", err)
+			}
+		}
+	}
+	if u := recordingPublicURL(videoPath); u != "" {
+		_ = cfg.postText(convID, vcap+fmt.Sprintf(" (%.1f MB)\n%s\n_link válido por 48 h_", float64(videoSize)/(1<<20), u), cwPrivate, "", "", 0, nil)
 	}
 }
 
@@ -98,7 +126,11 @@ func (s *server) handleRecording(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "audio/mpeg")
+	if strings.HasSuffix(id, ".mp4") {
+		w.Header().Set("Content-Type", "video/mp4")
+	} else {
+		w.Header().Set("Content-Type", "audio/mpeg")
+	}
 	http.ServeFile(w, r, full)
 }
 

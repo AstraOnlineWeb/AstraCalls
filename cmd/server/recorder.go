@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -88,6 +89,25 @@ type callRecorder struct {
 	finishedPath string
 	finishedSecs int
 	finishedOK   bool
+
+	// Vídeo do interlocutor (opt-in: record_video). As unidades H264 (Annex B)
+	// vão para um arquivo temporário por uma goroutine própria; no fim o ffmpeg
+	// junta com o áudio mixado num MP4 sem recodificar o vídeo.
+	video        bool
+	vidCh        chan recVideo
+	vidDone      chan struct{}
+	vidPath      string
+	vidN         int
+	vidFirst     time.Duration
+	vidLast      time.Duration
+	vidKeySeen   bool
+	finishedMP4  string
+	finishedMP4N int64
+}
+
+type recVideo struct {
+	at time.Duration
+	au []byte
 }
 
 func newCallRecorder(callID string, log *slog.Logger, start time.Time) *callRecorder {
@@ -102,6 +122,104 @@ func newCallRecorder(callID string, log *slog.Logger, start time.Time) *callReco
 	return r
 }
 
+// enableVideo liga a gravação do vídeo do interlocutor. Chamar logo após
+// newCallRecorder, antes de chegar mídia.
+func (r *callRecorder) enableVideo() {
+	if r == nil || r.video {
+		return
+	}
+	r.video = true
+	r.vidCh = make(chan recVideo, 256)
+	r.vidDone = make(chan struct{})
+	go r.videoLoop()
+}
+
+// writePeerVideo enfileira uma unidade H264 do interlocutor sem bloquear.
+func (r *callRecorder) writePeerVideo(au []byte) {
+	if r == nil || !r.video || len(au) == 0 {
+		return
+	}
+	r.pushVideo(time.Since(r.start), au)
+}
+
+// pushVideo é o writePeerVideo com o instante explícito (testes).
+func (r *callRecorder) pushVideo(at time.Duration, au []byte) {
+	cp := make([]byte, len(au))
+	copy(cp, au)
+	v := recVideo{at: at, au: cp}
+	r.sendMu.RLock()
+	defer r.sendMu.RUnlock()
+	if r.closed {
+		return
+	}
+	select {
+	case r.vidCh <- v:
+	default: // sobrecarga: descarta (a ligação ao vivo tem prioridade)
+	}
+}
+
+// videoLoop grava as unidades H264 em disco a partir do 1º quadro-chave.
+func (r *callRecorder) videoLoop() {
+	defer close(r.vidDone)
+	var f *os.File
+	defer func() {
+		if f != nil {
+			_ = f.Close()
+		}
+	}()
+	for v := range r.vidCh {
+		if !r.vidKeySeen {
+			if !h264HasIDR(v.au) {
+				continue // sem quadro-chave o começo do vídeo sai corrompido
+			}
+			r.vidKeySeen = true
+		}
+		if f == nil {
+			dir := recordingDir()
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				r.log.Warn("recording video: dir", "err", err)
+				for range r.vidCh {
+				}
+				return
+			}
+			r.vidPath = filepath.Join(dir, r.callID+".video.h264")
+			var err error
+			if f, err = os.Create(r.vidPath); err != nil {
+				r.log.Warn("recording video: create", "err", err)
+				for range r.vidCh {
+				}
+				return
+			}
+			r.vidFirst = v.at
+		}
+		if _, err := f.Write(v.au); err != nil {
+			continue
+		}
+		r.vidLast = v.at
+		r.vidN++
+	}
+}
+
+// h264HasIDR diz se a unidade Annex B tem um NAL IDR (tipo 5) ou SPS (tipo 7).
+func h264HasIDR(au []byte) bool {
+	for i := 0; i+3 < len(au); i++ {
+		if au[i] == 0 && au[i+1] == 0 {
+			j := -1
+			if au[i+2] == 1 {
+				j = i + 3
+			} else if au[i+2] == 0 && i+4 < len(au) && au[i+3] == 1 {
+				j = i + 4
+			}
+			if j >= 0 && j < len(au) {
+				if t := au[j] & 0x1f; t == 5 || t == 7 {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func (r *callRecorder) writePeer(pcm []float32)    { r.write(sidePeer, pcm) }
 func (r *callRecorder) writeBrowser(pcm []float32) { r.write(sideBrowser, pcm) }
 
@@ -112,9 +230,14 @@ func (r *callRecorder) write(side recSide, pcm []float32) {
 	if r == nil || len(pcm) == 0 {
 		return
 	}
+	r.pushAudio(side, time.Since(r.start), pcm)
+}
+
+// pushAudio é o write com o instante explícito (testes).
+func (r *callRecorder) pushAudio(side recSide, at time.Duration, pcm []float32) {
 	cp := make([]float32, len(pcm))
 	copy(cp, pcm)
-	frame := recFrame{side: side, at: time.Since(r.start), pcm: cp}
+	frame := recFrame{side: side, at: at, pcm: cp}
 	r.sendMu.RLock()
 	defer r.sendMu.RUnlock()
 	if r.closed {
@@ -136,6 +259,9 @@ func (r *callRecorder) closeFrames() {
 	}
 	r.closed = true
 	close(r.frames)
+	if r.vidCh != nil {
+		close(r.vidCh)
+	}
 }
 
 // mixLoop é a única goroutine que toca em r.mixed.
@@ -238,8 +364,61 @@ func (r *callRecorder) finish() (path string, seconds int, ok bool) {
 		r.finishedPath = outPath
 		r.finishedSecs = seconds
 		r.finishedOK = true
+		r.finishVideo(dir, outPath)
 	})
 	return r.finishedPath, r.finishedSecs, r.finishedOK
+}
+
+// finishVideo junta o vídeo do interlocutor (H264 cru) com o MP3 num MP4. Sem
+// recodificar o vídeo: o fps vem da contagem real de quadros e o atraso do 1º
+// quadro em relação ao início do áudio entra como -itsoffset.
+func (r *callRecorder) finishVideo(dir, mp3 string) {
+	if !r.video {
+		return
+	}
+	<-r.vidDone
+	if r.vidPath == "" {
+		return
+	}
+	defer os.Remove(r.vidPath)
+	span := (r.vidLast - r.vidFirst).Seconds()
+	if r.vidN < 10 || span < 1 {
+		r.log.Info("recording video: pouco vídeo, só o MP3", "call_id", r.callID, "frames", r.vidN)
+		return
+	}
+	fps := float64(r.vidN-1) / span
+	if fps < 1 {
+		fps = 1
+	} else if fps > 60 {
+		fps = 60
+	}
+	delay := r.vidFirst.Seconds() - float64(r.offset)/recSampleRate
+	if delay < 0 {
+		delay = 0
+	}
+	out := filepath.Join(dir, r.callID+".mp4")
+	args := []string{"-y", "-fflags", "+genpts", "-r", strconv.FormatFloat(fps, 'f', 3, 64)}
+	if delay > 0.05 {
+		args = append(args, "-itsoffset", strconv.FormatFloat(delay, 'f', 3, 64))
+	}
+	args = append(args, "-f", "h264", "-i", r.vidPath, "-i", mp3,
+		"-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "64k",
+		"-movflags", "+faststart", out)
+	cmd := exec.Command("ffmpeg", args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := stderr.String()
+		if len(msg) > 400 {
+			msg = msg[len(msg)-400:]
+		}
+		r.log.Warn("recording video: mp4 falhou", "call_id", r.callID, "err", err, "ffmpeg", msg)
+		_ = os.Remove(out)
+		return
+	}
+	if st, err := os.Stat(out); err == nil {
+		r.finishedMP4, r.finishedMP4N = out, st.Size()
+	}
 }
 
 // encodeMP3 escreve o PCM float32 mono @ 16 kHz num MP3 via ffmpeg (presente no

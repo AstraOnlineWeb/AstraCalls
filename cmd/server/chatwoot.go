@@ -72,6 +72,11 @@ type ChatwootConfig struct {
 	// pelo aparelho. Assim o atendente vê o que foi disparado por fora. As mensagens
 	// do agente do Chatwoot nunca entram aqui (já estão na conversa).
 	MirrorAPI bool `json:"mirror_api"`
+	// RecordVideo: com a gravação da conta ligada, grava também o VÍDEO do
+	// interlocutor nas ligações de vídeo — MP4 (vídeo + áudio dos dois lados)
+	// entregue no webhook "recording" (videoUrl) e no Chatwoot (nota privada; acima
+	// do limite de anexo vai como link). Desligado por padrão: pesa em disco.
+	RecordVideo bool `json:"record_video"`
 	// ImportHistory: ao (re)conectar a conta, importa para o Chatwoot o histórico de
 	// conversas 1:1 que o WhatsApp envia (HistorySync). As mensagens entram como NOTA
 	// PRIVADA, com a data original, reconstruindo a timeline sem reenviar nada ao
