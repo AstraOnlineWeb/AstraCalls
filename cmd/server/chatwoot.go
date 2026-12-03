@@ -675,7 +675,8 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	if err != nil {
 		return fmt.Errorf("ensure contact: %w", err)
 	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
+	// nota privada espelhada (aparelho/API) vai no último ticket, sem abrir outro
+	convID, err := cfg.ensureConversationOpt(contactID, sourceID, j.Private)
 	if err != nil {
 		return fmt.Errorf("ensure conversation: %w", err)
 	}
@@ -907,7 +908,15 @@ func (c ChatwootConfig) ensureContactInbox(contactID int) (string, error) {
 
 // ensureConversation reutiliza uma conversa aberta da inbox ou cria uma nova.
 func (c ChatwootConfig) ensureConversation(contactID int, sourceID string) (int, error) {
+	return c.ensureConversationOpt(contactID, sourceID, false)
+}
+
+// ensureConversationOpt: com reuseLast (notas privadas espelhadas), sem conversa
+// aberta usa o ÚLTIMO ticket do contato na inbox, mesmo resolvido, em vez de abrir
+// outro. A nota não reabre o ticket.
+func (c ChatwootConfig) ensureConversationOpt(contactID int, sourceID string, reuseLast bool) (int, error) {
 	if res, code, e := c.req(http.MethodGet, fmt.Sprintf("/contacts/%d/conversations", contactID), nil); e == nil && code == 200 {
+		lastID, lastAt := 0, int64(-1)
 		for _, it := range asList(res["payload"]) {
 			m := asMap(it)
 			if asInt(m["inbox_id"]) == c.InboxID {
@@ -915,7 +924,17 @@ func (c ChatwootConfig) ensureConversation(contactID int, sourceID string) (int,
 				if st == "open" || st == "pending" || st == "snoozed" {
 					return asInt(m["id"]), nil
 				}
+				at := int64(asInt(m["last_activity_at"]))
+				if at == 0 {
+					at = int64(asInt(m["created_at"]))
+				}
+				if id := asInt(m["id"]); at > lastAt || (at == lastAt && id > lastID) {
+					lastID, lastAt = id, at
+				}
 			}
+		}
+		if reuseLast && lastID > 0 {
+			return lastID, nil
 		}
 	}
 	body := map[string]any{
