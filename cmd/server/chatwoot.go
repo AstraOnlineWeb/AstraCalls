@@ -320,10 +320,58 @@ func (s *Session) chatwootPushIncoming(evt *events.Message) {
 // origem na nota privada.
 const mirrorDeviceTitle = "📲 Enviado pelo aparelho:\n"
 
+// mirrorAPITitle: título da nota privada do que foi enviado pela API (mirror_api).
+const mirrorAPITitle = "🤖 Enviado pela API:\n"
+
+// chatwootMirrorAPI espelha, como NOTA PRIVADA, uma mensagem que ESTE servidor
+// enviou pela API, quando o toggle mirror_api está ligado. O WhatsApp não devolve
+// eco do que o próprio aparelho vinculado envia (só do celular/outros aparelhos),
+// então o espelhamento acontece aqui, no momento do envio.
+func (s *Session) chatwootMirrorAPI(chat types.JID, msgID string, ts int64, msg *waE2E.Message) {
+	cfg := s.getChatwoot()
+	if !cfg.valid() || !cfg.MirrorAPI || msg == nil {
+		return
+	}
+	if pm := msg.GetProtocolMessage(); pm != nil {
+		return // reação/edição/revogação não vira nota
+	}
+	if msg.GetReactionMessage() != nil {
+		return
+	}
+	// botões/lista/interativos não têm texto "plano": a nota leva um resumo
+	if messageText(msg) == "" && downloadableOf(msg) == nil {
+		sum := interactiveSummary(msg)
+		if sum == "" {
+			return
+		}
+		msg = &waE2E.Message{Conversation: proto.String(sum)}
+	}
+	info := types.MessageInfo{ID: msgID, Timestamp: time.UnixMilli(ts)}
+	info.Chat = chat
+	info.IsFromMe = true
+	if id := s.client.Store.ID; id != nil {
+		info.Sender = id.ToNonAD()
+	}
+	info.IsGroup = chat.Server == types.GroupServer
+	evt := &events.Message{Info: info, Message: msg}
+	switch chat.Server {
+	case types.DefaultUserServer, types.HiddenUserServer:
+		s.chatwootMirrorOwnTitled(cfg, evt, mirrorAPITitle)
+	case types.GroupServer:
+		if cfg.Groups {
+			s.chatwootMirrorOwnGroupTitled(cfg, evt, mirrorAPITitle)
+		}
+	}
+}
+
 // chatwootMirrorOwn espelha, como NOTA PRIVADA, uma mensagem 1:1 que a conta
 // enviou pelo aparelho — para o agente ver no Chatwoot o que foi dito por fora.
 // Não é reenviado ao contato (nota privada não dispara o webhook de saída).
 func (s *Session) chatwootMirrorOwn(cfg ChatwootConfig, evt *events.Message) {
+	s.chatwootMirrorOwnTitled(cfg, evt, mirrorDeviceTitle)
+}
+
+func (s *Session) chatwootMirrorOwnTitled(cfg ChatwootConfig, evt *events.Message, title string) {
 	chat := evt.Info.Chat // numa msg from_me 1:1, o Chat é o destinatário
 	phone, chatID, altID, _ := s.directIdentity(chat, evt.Info.RecipientAlt)
 	name := phone
@@ -331,7 +379,7 @@ func (s *Session) chatwootMirrorOwn(cfg ChatwootConfig, evt *events.Message) {
 		name = chat.User
 	}
 	avatar := s.cachedAvatar(chat)
-	j := deliverContent(evt, mirrorDeviceTitle, true)
+	j := deliverContent(evt, title, true)
 	j.ChatID = chatID
 	j.Phone = phone
 	j.AltID = altID
@@ -422,12 +470,16 @@ func (s *Session) groupAuthorAttrs(sender, alt types.JID, pushName string) map[s
 // mensagem que a conta enviou PELO APARELHO dentro de um grupo — para o agente ver
 // no Chatwoot o que o dono da conta falou por fora. Não reenvia nada ao grupo.
 func (s *Session) chatwootMirrorOwnGroup(cfg ChatwootConfig, evt *events.Message) {
+	s.chatwootMirrorOwnGroupTitled(cfg, evt, mirrorDeviceTitle)
+}
+
+func (s *Session) chatwootMirrorOwnGroupTitled(cfg ChatwootConfig, evt *events.Message, title string) {
 	chatID, name, avatar := s.groupJobTarget(evt.Info.Chat)
 	author := s.client.Store.PushName
 	if author == "" {
 		author = "Você"
 	}
-	j := deliverContent(evt, mirrorDeviceTitle+"*"+author+" (você)*:\n", true)
+	j := deliverContent(evt, title+"*"+author+" (você)*:\n", true)
 	j.ChatID = chatID
 	j.Name = name
 	j.Avatar = avatar
@@ -1780,4 +1832,78 @@ func sourceIDForInbox(contact map[string]any, inboxID int) string {
 		}
 	}
 	return ""
+}
+
+// interactiveSummary resume para a nota privada as mensagens interativas que a
+// API envia (botões, lista, interactive/native flow), que não têm texto plano.
+func interactiveSummary(m *waE2E.Message) string {
+	if m == nil {
+		return ""
+	}
+	if inner := m.GetDocumentWithCaptionMessage().GetMessage(); inner != nil {
+		return interactiveSummary(inner)
+	}
+	if inner := m.GetViewOnceMessage().GetMessage(); inner != nil {
+		return interactiveSummary(inner)
+	}
+	if inner := m.GetViewOnceMessageV2().GetMessage(); inner != nil {
+		return interactiveSummary(inner)
+	}
+	var b strings.Builder
+	line := func(v string) {
+		if v = strings.TrimSpace(v); v != "" {
+			if b.Len() > 0 {
+				b.WriteString("\n")
+			}
+			b.WriteString(v)
+		}
+	}
+	switch {
+	case m.GetButtonsMessage() != nil:
+		bm := m.GetButtonsMessage()
+		line(bm.GetContentText())
+		line(bm.GetFooterText())
+		for _, bt := range bm.GetButtons() {
+			line("🔘 " + bt.GetButtonText().GetDisplayText())
+		}
+	case m.GetListMessage() != nil:
+		lm := m.GetListMessage()
+		line(lm.GetTitle())
+		line(lm.GetDescription())
+		line(lm.GetFooterText())
+		if bt := lm.GetButtonText(); bt != "" {
+			line("📋 " + bt)
+		}
+		for _, sec := range lm.GetSections() {
+			if sec.GetTitle() != "" {
+				line("*" + sec.GetTitle() + "*")
+			}
+			for _, r := range sec.GetRows() {
+				line("• " + r.GetTitle())
+			}
+		}
+	case m.GetInteractiveMessage() != nil:
+		im := m.GetInteractiveMessage()
+		line(im.GetHeader().GetTitle())
+		line(im.GetBody().GetText())
+		line(im.GetFooter().GetText())
+		for _, bt := range im.GetNativeFlowMessage().GetButtons() {
+			var p struct {
+				DisplayText string `json:"display_text"`
+				Title       string `json:"title"`
+			}
+			_ = json.Unmarshal([]byte(bt.GetButtonParamsJSON()), &p)
+			if p.DisplayText != "" {
+				line("🔘 " + p.DisplayText)
+			} else if p.Title != "" {
+				line("📋 " + p.Title)
+			}
+		}
+		for _, c := range im.GetCarouselMessage().GetCards() {
+			line("🃏 " + strings.TrimSpace(c.GetHeader().GetTitle()+" "+c.GetBody().GetText()))
+		}
+	case m.GetTemplateMessage() != nil:
+		line(m.GetTemplateMessage().GetHydratedTemplate().GetHydratedContentText())
+	}
+	return b.String()
 }
