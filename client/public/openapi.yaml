@@ -525,6 +525,7 @@ paths:
                   version: { type: string, example: "develop", description: "Build rodando (canal: develop/vX.Y.Z)" }
                   commit: { type: string, example: "c9ac957", description: "SHA do commit do build" }
                   groupCalls: { type: boolean, example: false, description: "Chamada em grupo (experimental) habilitada nesta instância (WACALLS_GROUP_CALLS)" }
+                  recordingVideo: { type: string, enum: [allow, "off", "on"], example: allow, description: "Gravação de vídeo na stack (WACALLS_RECORDING_VIDEO): allow = cada conta escolhe (record_video); off = indisponível; on = sempre" }
                   publicIp: { type: string, example: "203.0.113.10", description: "IP público anunciado no WebRTC/SIP (só quando conhecido)" }
                   publicIpSource: { type: string, example: "stun:stun.l.google.com:19302", description: "De onde veio o publicIp (env, interface, stun:…, http:…)" }
 
@@ -653,6 +654,26 @@ paths:
         chamada o MP3 vira uma **nota privada** na conversa do número no Chatwoot
         (se configurado) e um evento `recording` é enviado no webhook da sessão.
         O áudio também fica em `GET /recordings/{callId}.mp3`.
+
+        **Vídeo (opcional):** com `record_video: true` na config do Chatwoot
+        (`POST /api/sessions/{sid}/chatwoot`), as ligações de vídeo também geram
+        `{callId}.mp4` (vídeo do interlocutor + áudio dos dois lados, sem
+        recodificar). Vai como nota privada no Chatwoot (no último ticket do
+        contato; acima de `WACALLS_RECORDING_VIDEO_MAX_MB`, padrão 35, como link
+        válido por 48 h). A stack decide a disponibilidade com
+        `WACALLS_RECORDING_VIDEO` = `allow` (padrão, cada conta escolhe) | `off` |
+        `on` (sempre) — veja `recordingVideo` em `GET /api/config`.
+
+        Evento `recording` do webhook:
+        ```json
+        {"session": "98586019cb14...", "event": "recording", "timestamp": 1796300000000, "data": {
+          "callId": "abc123", "to": "5561999998888@s.whatsapp.net", "seconds": 42,
+          "url": "https://call.exemplo.com/recordings/abc123.mp3",
+          "videoUrl": "https://call.exemplo.com/recordings/abc123.mp4",
+          "videoBytes": 1834221 }}
+        ```
+        `videoUrl`/`videoBytes` só vêm quando houve vídeo gravado. As URLs exigem
+        `WACALLS_PUBLIC_BASE_URL` (sem ela vêm vazias). Os arquivos ficam 48 h.
       parameters:
         - { $ref: "#/components/parameters/Sid" }
       requestBody:
@@ -837,15 +858,16 @@ paths:
   /recordings/{id}:
     get:
       tags: [Sessões]
-      summary: Baixa o MP3 de uma gravação (rota pública / capability)
+      summary: Baixa o MP3 ou o MP4 de uma gravação (rota pública / capability)
       description: "Fora de /api/ (sem API key). O id (callId) é não-enumerável e atua como capability."
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string }, example: "abc123.mp3" }
+        - { name: id, in: path, required: true, schema: { type: string }, example: "abc123.mp3", description: "{callId}.mp3 (áudio) ou {callId}.mp4 (vídeo, com record_video)" }
       responses:
         "200":
-          description: Áudio MP3
+          description: Áudio MP3 ou vídeo MP4
           content:
             audio/mpeg: { schema: { type: string, format: binary } }
+            video/mp4: { schema: { type: string, format: binary } }
         "404": { description: Não encontrado }
 
   /api/sessions/{sid}:
