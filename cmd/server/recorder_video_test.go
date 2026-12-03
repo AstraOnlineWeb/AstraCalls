@@ -121,3 +121,18 @@ func TestRecorderNoVideoByDefault(t *testing.T) {
 	var nilRec *callRecorder
 	nilRec.writePeerVideo([]byte{1}) // ac.recorder nil (gravação desligada)
 }
+
+func TestRecordVideoFor(t *testing.T) {
+	for _, c := range []struct {
+		env         string
+		wants, want bool
+	}{
+		{"", true, true}, {"", false, false},
+		{"off", true, false}, {"on", false, true}, {"allow", true, true}, {"OFF", true, false},
+	} {
+		t.Setenv("WACALLS_RECORDING_VIDEO", c.env)
+		if got := recordVideoFor(c.wants); got != c.want {
+			t.Fatalf("env=%q conta=%v: got %v want %v", c.env, c.wants, got, c.want)
+		}
+	}
+}

@@ -1,4 +1,6 @@
 import { useEffect, useState, type ChangeEvent } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { apiGet } from "@/lib/api";
 import { MessageSquare, Loader2, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -16,7 +18,13 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { getChatwoot, setChatwoot, deleteChatwoot } from "@/services/chatwoot";
 
-const empty = { url: "", account_id: "", account_token: "", inbox_id: "", inbox_identifier: "" };
+const empty = {
+  url: "",
+  account_id: "",
+  account_token: "",
+  inbox_id: "",
+  inbox_identifier: "",
+};
 
 export const ChatwootDialog = ({ sid }: { sid: string }) => {
   const [open, setOpen] = useState(false);
@@ -26,6 +34,14 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
   const [form, setForm] = useState({ ...empty });
   const [mirrorApi, setMirrorApi] = useState(false);
   const [recordVideo, setRecordVideo] = useState(false);
+  // controle da stack (WACALLS_RECORDING_VIDEO): allow | off | on
+  const { data: srvCfg } = useQuery({
+    queryKey: ["config-recordingvideo"],
+    queryFn: () => apiGet<{ recordingVideo?: string }>("/api/config"),
+    staleTime: Infinity,
+    retry: false,
+  });
+  const videoMode = srvCfg?.recordingVideo ?? "allow";
   const [importHistory, setImportHistory] = useState(false);
   const [importDays, setImportDays] = useState("30");
 
@@ -40,7 +56,9 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
         setMirrorApi(!!c.mirror_api);
         setRecordVideo(!!c.record_video);
         setImportHistory(!!c.import_history);
-        setImportDays(c.import_history_days ? String(c.import_history_days) : "30");
+        setImportDays(
+          c.import_history_days ? String(c.import_history_days) : "30",
+        );
         setForm({
           url: c.url || "",
           account_id: c.account_id ? String(c.account_id) : "",
@@ -103,7 +121,11 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant={enabled ? "default" : "outline"} size="sm" title="Chatwoot">
+        <Button
+          variant={enabled ? "default" : "outline"}
+          size="sm"
+          title="Chatwoot"
+        >
           <MessageSquare className="h-4 w-4" />
           <span className="hidden sm:inline">Chatwoot</span>
         </Button>
@@ -112,23 +134,38 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
         <DialogHeader>
           <DialogTitle>Integração com Chatwoot</DialogTitle>
           <DialogDescription>
-            Conecte esta sessão a uma caixa de entrada (inbox do tipo <b>API</b>) do Chatwoot.
+            Conecte esta sessão a uma caixa de entrada (inbox do tipo <b>API</b>
+            ) do Chatwoot.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3">
           <div className="space-y-1">
             <Label>URL do Chatwoot</Label>
-            <Input value={form.url} onChange={set("url")} placeholder="https://chatwoot.seudominio.com" />
+            <Input
+              value={form.url}
+              onChange={set("url")}
+              placeholder="https://chatwoot.seudominio.com"
+            />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <Label>Account ID</Label>
-              <Input value={form.account_id} onChange={set("account_id")} inputMode="numeric" placeholder="1" />
+              <Input
+                value={form.account_id}
+                onChange={set("account_id")}
+                inputMode="numeric"
+                placeholder="1"
+              />
             </div>
             <div className="space-y-1">
               <Label>Inbox ID</Label>
-              <Input value={form.inbox_id} onChange={set("inbox_id")} inputMode="numeric" placeholder="5" />
+              <Input
+                value={form.inbox_id}
+                onChange={set("inbox_id")}
+                inputMode="numeric"
+                placeholder="5"
+              />
             </div>
           </div>
           <div className="space-y-1">
@@ -137,29 +174,55 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
               value={form.account_token}
               onChange={set("account_token")}
               type="password"
-              placeholder={enabled ? "deixe vazio p/ manter o atual" : "token do agente/admin"}
+              placeholder={
+                enabled
+                  ? "deixe vazio p/ manter o atual"
+                  : "token do agente/admin"
+              }
             />
           </div>
           <div className="space-y-1">
             <Label>Inbox Identifier</Label>
-            <Input value={form.inbox_identifier} onChange={set("inbox_identifier")} placeholder="abcd1234" />
+            <Input
+              value={form.inbox_identifier}
+              onChange={set("inbox_identifier")}
+              placeholder="abcd1234"
+            />
           </div>
           <div className="space-y-1">
             <Label>Webhook (cole na inbox do Chatwoot)</Label>
             <div className="flex gap-2">
-              <Input readOnly value={webhookUrl} className="text-xs" onFocus={(e) => e.target.select()} />
-              <Button type="button" variant="outline" size="icon" onClick={copy} aria-label="Copiar webhook">
-                {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+              <Input
+                readOnly
+                value={webhookUrl}
+                className="text-xs"
+                onFocus={(e) => e.target.select()}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={copy}
+                aria-label="Copiar webhook"
+              >
+                {copied ? (
+                  <Check className="h-4 w-4" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
               </Button>
             </div>
           </div>
 
           <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border p-3">
             <span className="space-y-0.5">
-              <span className="block text-sm font-medium">Refletir mensagens enviadas pela API</span>
+              <span className="block text-sm font-medium">
+                Refletir mensagens enviadas pela API
+              </span>
               <span className="block text-xs text-muted-foreground">
-                O que for disparado pela API (ex.: n8n) aparece na conversa como nota privada, igual ao
-                que é enviado pelo aparelho. Não reenvia nada ao contato.
+                O que for disparado pela API (ex.: n8n) aparece na conversa como
+                nota privada, igual ao que é enviado pelo aparelho. Não reenvia
+                nada ao contato.
               </span>
             </span>
             <Switch
@@ -169,29 +232,41 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
             />
           </label>
 
-          <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border p-3">
-            <span className="space-y-0.5">
-              <span className="block text-sm font-medium">Gravar vídeo das ligações</span>
-              <span className="block text-xs text-muted-foreground">
-                Com a gravação da conta ligada, as ligações de vídeo também geram um MP4 (vídeo do
-                contato + áudio). Vai como nota privada (ou link, se for grande) e no webhook. Ocupa
-                mais disco.
+          {videoMode !== "off" && (
+            <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border p-3">
+              <span className="space-y-0.5">
+                <span className="block text-sm font-medium">
+                  Gravar vídeo das ligações
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  Com a gravação da conta ligada, as ligações de vídeo também
+                  geram um MP4 (vídeo do contato + áudio). Vai como nota privada
+                  (ou link, se for grande) e no webhook. Ocupa mais disco.
+                  {videoMode === "on" && (
+                    <b> Ligado pelo servidor para todas as contas.</b>
+                  )}
+                </span>
               </span>
-            </span>
-            <Switch
-              checked={recordVideo}
-              onCheckedChange={setRecordVideo}
-              aria-label="Gravar vídeo das ligações"
-            />
-          </label>
+              <Switch
+                checked={videoMode === "on" || recordVideo}
+                disabled={videoMode === "on"}
+                onCheckedChange={setRecordVideo}
+                aria-label="Gravar vídeo das ligações"
+              />
+            </label>
+          )}
 
           <div className="rounded-lg border p-3">
             <label className="flex cursor-pointer items-start justify-between gap-4">
               <span className="space-y-0.5">
-                <span className="block text-sm font-medium">Importar histórico ao conectar</span>
+                <span className="block text-sm font-medium">
+                  Importar histórico ao conectar
+                </span>
                 <span className="block text-xs text-muted-foreground">
-                  Traz as conversas antigas que o WhatsApp envia ao parear, reconstruindo a timeline no
-                  Chatwoot. Ative <b>antes de conectar a conta</b> — o histórico só chega no pareamento.
+                  Traz as conversas antigas que o WhatsApp envia ao parear,
+                  reconstruindo a timeline no Chatwoot. Ative{" "}
+                  <b>antes de conectar a conta</b> — o histórico só chega no
+                  pareamento.
                 </span>
               </span>
               <Switch
@@ -202,10 +277,14 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
             </label>
             {importHistory && (
               <div className="mt-3 flex items-center gap-2">
-                <Label className="text-xs text-muted-foreground">Importar últimos</Label>
+                <Label className="text-xs text-muted-foreground">
+                  Importar últimos
+                </Label>
                 <Input
                   value={importDays}
-                  onChange={(e) => setImportDays(e.target.value.replace(/\D/g, ""))}
+                  onChange={(e) =>
+                    setImportDays(e.target.value.replace(/\D/g, ""))
+                  }
                   inputMode="numeric"
                   className="h-8 w-20"
                   aria-label="Dias de histórico a importar"
@@ -218,7 +297,12 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
 
         <DialogFooter className="gap-2 sm:justify-between">
           {enabled ? (
-            <Button variant="destructive" size="sm" disabled={busy} onClick={disconnect}>
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={busy}
+              onClick={disconnect}
+            >
               Desconectar
             </Button>
           ) : (

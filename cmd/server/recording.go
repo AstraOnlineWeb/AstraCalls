@@ -50,6 +50,31 @@ func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int, vi
 	}
 }
 
+// recordingVideoMode lê WACALLS_RECORDING_VIDEO (controle da stack):
+//   - "allow" (padrão): cada conta escolhe (record_video na config do Chatwoot);
+//   - "off": desligado no servidor inteiro (o painel esconde a opção);
+//   - "on": grava o vídeo de toda conta com a gravação ligada.
+func recordingVideoMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("WACALLS_RECORDING_VIDEO"))) {
+	case "off", "false", "0", "no", "desligado":
+		return "off"
+	case "on", "true", "1", "yes", "always", "ligado":
+		return "on"
+	}
+	return "allow"
+}
+
+// recordVideoFor decide se a chamada grava vídeo, combinando a stack e a conta.
+func recordVideoFor(sessionWants bool) bool {
+	switch recordingVideoMode() {
+	case "off":
+		return false
+	case "on":
+		return true
+	}
+	return sessionWants
+}
+
 // recordingVideoMaxUpload: acima disso o MP4 vai como link (limite de anexo do
 // Chatwoot é ~40 MB por padrão). WACALLS_RECORDING_VIDEO_MAX_MB ajusta.
 func recordingVideoMaxUpload() int64 {

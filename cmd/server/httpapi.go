@@ -575,6 +575,9 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"commit":  commit,
 		// Chamada em grupo (experimental) habilitada nesta instância.
 		"groupCalls": groupCallsEnabled(),
+		// Gravação de vídeo controlada pela stack (WACALLS_RECORDING_VIDEO):
+		// allow = cada conta escolhe; off = indisponível; on = sempre.
+		"recordingVideo": recordingVideoMode(),
 	}
 	// IP público anunciado no WebRTC/SIP e de onde veio (env, interface, stun:…,
 	// http:…) — diagnóstico do WACALLS_PUBLIC_IP=auto.

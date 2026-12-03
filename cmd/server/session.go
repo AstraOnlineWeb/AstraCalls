@@ -459,7 +459,7 @@ func (s *Session) createCall(callID string, record bool) *call.CallManager {
 	ac.spies.OnChange = func(n int) { s.mgr.broker.emitCallSpy(s.id, callID, n) }
 	if record {
 		ac.recorder = newCallRecorder(callID, s.log, time.Now())
-		if s.getChatwoot().RecordVideo {
+		if recordVideoFor(s.getChatwoot().RecordVideo) {
 			ac.recorder.enableVideo()
 		}
 	}
