@@ -53,14 +53,34 @@ export class VideoSender {
     while (!this.closed) {
       const { value: frame, done } = await this.reader.read();
       if (done || !frame) break;
-      if (this.encoder.encodeQueueSize < 2) {
+      // câmera no modo padrão (ex.: 640x480@30): limita a 15 fps e reduz para 160x120
+      const ts = frame.timestamp;
+      const due = this.lastTs < 0 || ts - this.lastTs >= 1_000_000 / VIDEO_FPS - 5_000;
+      if (due && this.encoder.encodeQueueSize < 2) {
+        this.lastTs = ts;
         const keyFrame = this.forceKey || this.frameCount % VIDEO_KEYFRAME_INTERVAL === 0;
         this.forceKey = false;
-        this.encoder.encode(frame, { keyFrame });
+        const out = this.fit(frame);
+        this.encoder.encode(out, { keyFrame });
+        if (out !== frame) out.close();
         this.frameCount += 1;
       }
       frame.close();
     }
+  }
+
+  private lastTs = -1;
+  private canvas: OffscreenCanvas | null = null;
+
+  // fit devolve o quadro em VIDEO_WIDTH x VIDEO_HEIGHT (o mesmo se já estiver).
+  private fit(frame: VideoFrame): VideoFrame {
+    if (frame.displayWidth === VIDEO_WIDTH && frame.displayHeight === VIDEO_HEIGHT) return frame;
+    if (typeof OffscreenCanvas === "undefined") return frame;
+    this.canvas ??= new OffscreenCanvas(VIDEO_WIDTH, VIDEO_HEIGHT);
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return frame;
+    ctx.drawImage(frame, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
+    return new VideoFrame(this.canvas, { timestamp: frame.timestamp });
   }
 
   close(): void {

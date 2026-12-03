@@ -30,6 +30,36 @@ const cameraConstraints = (camDeviceId?: string | null): MediaTrackConstraints =
   frameRate: { ideal: VIDEO_FPS },
 });
 
+// openCamera abre a câmera no modo leve (160x120@15). Várias webcams/drivers no
+// Windows não iniciam nesse modo e devolvem NotReadableError ("Could not start
+// video source") mesmo sem nada usando a câmera; nesse caso tenta de novo sem
+// exigir resolução/fps — o encoder reduz a imagem (video-codec.ts).
+const openCamera = async (camDeviceId?: string | null): Promise<MediaStreamTrack | null> => {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(camDeviceId) });
+    return s.getVideoTracks()[0] ?? null;
+  } catch (err) {
+    const name = (err as { name?: string })?.name ?? "";
+    if (name !== "NotReadableError" && name !== "OverconstrainedError" && name !== "AbortError") throw err;
+    console.warn("[webrtc] câmera recusou 160x120@15 — tentando no modo padrão", err);
+    const s = await navigator.mediaDevices.getUserMedia({
+      video: camDeviceId ? { deviceId: { exact: camDeviceId } } : true,
+    });
+    return s.getVideoTracks()[0] ?? null;
+  }
+};
+
+const warnCamera = (err: unknown) => {
+  const name = (err as { name?: string })?.name ?? "";
+  toast.warning(
+    name === "NotAllowedError"
+      ? "Sem permissão para a câmera. A ligação segue e você vê o vídeo do contato."
+      : name === "NotReadableError"
+        ? "A câmera não iniciou (em uso ou travada no sistema). A ligação segue e você vê o vídeo do contato."
+        : "Não foi possível abrir a câmera. A ligação segue e você vê o vídeo do contato.",
+  );
+};
+
 export const openCall = async (
   sid: string,
   callId: string,
@@ -42,27 +72,18 @@ export const openCall = async (
   }
 
   const audioC: MediaTrackConstraints | boolean = micDeviceId ? { deviceId: { exact: micDeviceId } } : true;
-  let localStream: MediaStream;
-  let camOK = wantVideo;
-  try {
-    localStream = await navigator.mediaDevices.getUserMedia({
-      audio: audioC,
-      video: wantVideo ? cameraConstraints(opts.camDeviceId) : false,
-    });
-  } catch (err) {
-    if (!wantVideo) throw err;
-    // Câmera ocupada (outro app/aba), sem permissão ou ausente: segue a chamada
-    // em WebRTC só com o microfone — o vídeo do contato continua chegando pelo
-    // canal h264. Antes caía para WebSocket (áudio-only) e a tela ficava preta.
-    console.warn("[webrtc] câmera indisponível — chamada segue sem a sua câmera", err);
-    const name = (err as { name?: string })?.name ?? "";
-    toast.warning(
-      name === "NotReadableError"
-        ? "Câmera em uso por outro programa ou aba. A ligação segue e você vê o vídeo do contato."
-        : "Não foi possível abrir a câmera. A ligação segue e você vê o vídeo do contato.",
-    );
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
-    camOK = false;
+  // Microfone e câmera abertos separados: falha da câmera nunca derruba a chamada.
+  const localStream = await navigator.mediaDevices.getUserMedia({ audio: audioC, video: false });
+  let firstCam: MediaStreamTrack | null = null;
+  if (wantVideo) {
+    try {
+      firstCam = await openCamera(opts.camDeviceId);
+    } catch (err) {
+      // Sem câmera (ocupada, sem permissão, ausente): a chamada segue em WebRTC
+      // e o vídeo do contato continua chegando pelo canal h264.
+      console.warn("[webrtc] câmera indisponível — chamada segue sem a sua câmera", err);
+      warnCamera(err);
+    }
   }
   const pc = new RTCPeerConnection({ iceServers: [] });
 
@@ -80,7 +101,7 @@ export const openCall = async (
   const video = setupVideoChannel(pc);
 
   // Estado da câmera local. Começa ligada só se a chamada nasceu em vídeo.
-  let camTrack: MediaStreamTrack | null = camOK ? localStream.getVideoTracks()[0] ?? null : null;
+  let camTrack: MediaStreamTrack | null = firstCam;
   const local: { stream: MediaStream | null } = { stream: null };
   if (camTrack) {
     local.stream = new MediaStream([camTrack]);
@@ -91,8 +112,12 @@ export const openCall = async (
     if (on) {
       if (camTrack) return true; // já ligada
       if (!videoSupported()) return false;
-      const cam = await navigator.mediaDevices.getUserMedia({ video: cameraConstraints(camDeviceId) });
-      camTrack = cam.getVideoTracks()[0] ?? null;
+      try {
+        camTrack = await openCamera(camDeviceId);
+      } catch (err) {
+        warnCamera(err);
+        return false;
+      }
       if (!camTrack) return false;
       local.stream = new MediaStream([camTrack]);
       video.startSender(camTrack);
