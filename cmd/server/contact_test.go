@@ -36,3 +36,22 @@ func TestContactsArrayText(t *testing.T) {
 		}
 	}
 }
+
+func TestVcardPhonesGrouped(t *testing.T) {
+	cases := []struct {
+		name, vcard string
+		want        []string
+	}{
+		{"padrão", "BEGIN:VCARD\nVERSION:3.0\nFN:Ana\nTEL;type=CELL;waid=5511999998888:+55 11 99999-8888\nEND:VCARD", []string{"+55 11 99999-8888"}},
+		{"agrupado iPhone/Google", "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ana\r\nitem1.TEL;waid=5511999998888:+55 11 99999-8888\r\nitem1.X-ABLabel:celular\r\nEND:VCARD", []string{"+55 11 99999-8888"}},
+		{"valor vazio usa waid", "BEGIN:VCARD\nitem2.TEL;type=CELL;waid=5511988887777:\nEND:VCARD", []string{"5511988887777"}},
+		{"minúsculo e vários", "BEGIN:VCARD\nitem1.tel:+1 555 0100\nTEL:+55 61 3333-4444\nEND:VCARD", []string{"+1 555 0100", "+55 61 3333-4444"}},
+		{"ignora parecidos", "BEGIN:VCARD\nTITLE:Gerente\nX-TELEGRAM:ana\nEND:VCARD", nil},
+	}
+	for _, c := range cases {
+		got := vcardPhones(c.vcard)
+		if strings.Join(got, "|") != strings.Join(c.want, "|") {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}

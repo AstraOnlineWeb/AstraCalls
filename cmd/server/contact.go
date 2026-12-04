@@ -7,17 +7,39 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
-// vcardPhones extrai os telefones (linhas TEL) de um vCard.
+// vcardPhones extrai os telefones (propriedade TEL) de um vCard. Aceita a
+// forma agrupada do iPhone/Google ("item1.TEL;waid=...:+55 ...") e, se o valor
+// vier vazio, usa o parâmetro waid.
 func vcardPhones(vcard string) []string {
 	var phones []string
 	for _, line := range strings.Split(vcard, "\n") {
 		line = strings.TrimRight(line, "\r")
-		if strings.HasPrefix(strings.ToUpper(line), "TEL") {
-			if i := strings.Index(line, ":"); i >= 0 {
-				if v := strings.TrimSpace(line[i+1:]); v != "" {
-					phones = append(phones, v)
+		colon := strings.Index(line, ":")
+		if colon < 0 {
+			continue
+		}
+		head := line[:colon]
+		name := head
+		if i := strings.Index(name, ";"); i >= 0 {
+			name = name[:i]
+		}
+		if i := strings.LastIndex(name, "."); i >= 0 {
+			name = name[i+1:]
+		}
+		if !strings.EqualFold(strings.TrimSpace(name), "TEL") {
+			continue
+		}
+		v := strings.TrimSpace(line[colon+1:])
+		if v == "" {
+			for _, p := range strings.Split(head, ";")[1:] {
+				if k, val, ok := strings.Cut(p, "="); ok && strings.EqualFold(strings.TrimSpace(k), "waid") {
+					v = strings.TrimSpace(val)
+					break
 				}
 			}
+		}
+		if v != "" {
+			phones = append(phones, v)
 		}
 	}
 	return phones
