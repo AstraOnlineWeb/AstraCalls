@@ -343,6 +343,7 @@ components:
         read_messages: { type: boolean }
         mirror_api: { type: boolean }
         record_video: { type: boolean }
+        record_video_format: { type: string, enum: [contact, separate, side_by_side] }
         import_history: { type: boolean }
         import_history_days: { type: integer }
     CallRecord:
@@ -670,9 +671,13 @@ paths:
           "callId": "abc123", "to": "5561999998888@s.whatsapp.net", "seconds": 42,
           "url": "https://call.exemplo.com/recordings/abc123.mp3",
           "videoUrl": "https://call.exemplo.com/recordings/abc123.mp4",
-          "videoBytes": 1834221 }}
+          "videoBytes": 1834221,
+          "videos": [ {"kind": "contact", "url": "https://call.exemplo.com/recordings/abc123.mp4", "bytes": 1834221} ] }}
         ```
-        `videoUrl`/`videoBytes` só vêm quando houve vídeo gravado. As URLs exigem
+        `videoUrl`/`videoBytes` (o vídeo principal) e `videos` (todos os MP4, com
+        `kind` = contact | agent | side_by_side) só vêm quando houve vídeo
+        gravado. Formato escolhido em `record_video_format` (contact, separate ou
+        side_by_side); com `separate` o MP4 do atendente é `{callId}.agent.mp4`. As URLs exigem
         `WACALLS_PUBLIC_BASE_URL` (sem ela vêm vazias). Os arquivos ficam 48 h.
       parameters:
         - { $ref: "#/components/parameters/Sid" }
@@ -1750,6 +1755,7 @@ paths:
                 read_messages: { type: boolean, default: false, description: "Confirma leitura automática das mensagens recebidas (envia recibo de leitura)" }
                 mirror_api: { type: boolean, default: false, description: "Reflete no Chatwoot, como NOTA PRIVADA, as mensagens enviadas por esta API (ex.: n8n) — mesmo tratamento das enviadas pelo aparelho, para o atendente ver o que foi disparado por fora. Não reenvia nada ao contato. As mensagens do agente do Chatwoot nunca são refletidas (já estão na conversa)" }
                 record_video: { type: boolean, default: false, description: "Com a gravação da conta ligada, grava também o VÍDEO do interlocutor nas ligações de vídeo: MP4 (vídeo + áudio dos dois lados) no webhook recording (videoUrl, videoBytes) e no Chatwoot como nota privada (acima de WACALLS_RECORDING_VIDEO_MAX_MB, padrão 35, vai como link válido por 48 h). Ocupa mais disco. A stack controla com WACALLS_RECORDING_VIDEO: allow (padrão, cada conta escolhe), off (indisponível) ou on (sempre)." }
+                record_video_format: { type: string, enum: [contact, separate, side_by_side], default: contact, description: "Formato do vídeo gravado: contact = 1 MP4 com o vídeo do contato + áudio (sem recodificar, leve); separate = 2 MP4, um do contato e um do atendente (leve); side_by_side = 1 MP4 com os dois lado a lado (recodifica, pesa no CPU). Sem vídeo do atendente (câmera desligada), side_by_side cai no do contato." }
                 import_history: { type: boolean, default: false, description: "Ao conectar a conta, importa para o Chatwoot o histórico de conversas 1:1 que o WhatsApp envia (HistorySync), reconstruindo a timeline com a direção real (recebidas/enviadas) e a data original no texto. Não reenvia nada ao contato (as enviadas levam source_id, que bloqueia o reenvio). ATENÇÃO: o histórico só chega ao PAREAR o dispositivo — ative antes de conectar a conta" }
                 import_history_days: { type: integer, default: 30, description: "Janela do histórico a importar, em dias (teto de 365). Também há um teto de 500 mensagens por conversa" }
       responses:

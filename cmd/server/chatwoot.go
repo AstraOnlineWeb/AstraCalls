@@ -77,6 +77,10 @@ type ChatwootConfig struct {
 	// entregue no webhook "recording" (videoUrl) e no Chatwoot (nota privada; acima
 	// do limite de anexo vai como link). Desligado por padrão: pesa em disco.
 	RecordVideo bool `json:"record_video"`
+	// RecordVideoFormat: contact (padrão — vídeo do contato + áudio, sem
+	// recodificar) | separate (um MP4 por lado) | side_by_side (os dois lado a
+	// lado; recodifica, pesa no CPU).
+	RecordVideoFormat string `json:"record_video_format,omitempty"`
 	// ImportHistory: ao (re)conectar a conta, importa para o Chatwoot o histórico de
 	// conversas 1:1 que o WhatsApp envia (HistorySync). As mensagens entram como NOTA
 	// PRIVADA, com a data original, reconstruindo a timeline sem reenviar nada ao

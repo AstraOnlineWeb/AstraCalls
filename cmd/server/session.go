@@ -459,8 +459,8 @@ func (s *Session) createCall(callID string, record bool) *call.CallManager {
 	ac.spies.OnChange = func(n int) { s.mgr.broker.emitCallSpy(s.id, callID, n) }
 	if record {
 		ac.recorder = newCallRecorder(callID, s.log, time.Now())
-		if recordVideoFor(s.getChatwoot().RecordVideo) {
-			ac.recorder.enableVideo()
+		if cw := s.getChatwoot(); recordVideoFor(cw.RecordVideo) {
+			ac.recorder.enableVideo(cw.RecordVideoFormat)
 		}
 	}
 	s.reg.add(callID, ac)
@@ -1176,7 +1176,7 @@ func (s *Session) finalizeRecording(ac *activeCall) {
 		if !ok {
 			return
 		}
-		s.onRecordingReady(callID, peer, path, seconds, rec.finishedMP4, rec.finishedMP4N)
+		s.onRecordingReady(callID, peer, path, seconds, rec.videos)
 	}()
 }
 

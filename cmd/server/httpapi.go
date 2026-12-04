@@ -1025,6 +1025,7 @@ func (s *server) doWebRTC(sess *Session, w http.ResponseWriter, r *http.Request)
 	}
 	bridge.OnBrowserRTP = agentRTPHandler(ac, browserOpus)
 	bridge.OnBrowserVideo = func(au []byte) {
+		ac.recorder.writeAgentVideo(au)
 		ac.cm.FeedCapturedVideo(au)
 	}
 	bridge.OnTerminalICE = func() {

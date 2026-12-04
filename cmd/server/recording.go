@@ -32,7 +32,7 @@ func recordingPublicURL(path string) string {
 
 // onRecordingReady é chamado quando o MP3 de uma chamada fica pronto. Dispara o
 // webhook da sessão e sobe o áudio no Chatwoot (se configurado).
-func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int, videoPath string, videoSize int64) {
+func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int, videos []recordedVideo) {
 	url := recordingPublicURL(path)
 	payload := map[string]any{
 		"callId":  callID,
@@ -40,13 +40,19 @@ func (s *Session) onRecordingReady(callID, peerJID, path string, seconds int, vi
 		"url":     url,
 		"seconds": seconds,
 	}
-	if videoPath != "" {
-		payload["videoUrl"] = recordingPublicURL(videoPath)
-		payload["videoBytes"] = videoSize
+	if len(videos) > 0 {
+		// videoUrl/videoBytes = o principal (compatível); videos = todos os MP4
+		payload["videoUrl"] = recordingPublicURL(videos[0].Path)
+		payload["videoBytes"] = videos[0].Bytes
+		list := make([]map[string]any, 0, len(videos))
+		for _, v := range videos {
+			list = append(list, map[string]any{"kind": v.Kind, "url": recordingPublicURL(v.Path), "bytes": v.Bytes})
+		}
+		payload["videos"] = list
 	}
 	s.dispatchWebhook("recording", payload)
 	if cfg := s.getChatwoot(); cfg.valid() && peerJID != "" {
-		s.chatwootUploadRecording(cfg, peerJID, path, seconds, videoPath, videoSize)
+		s.chatwootUploadRecording(cfg, peerJID, path, seconds, videos)
 	}
 }
 
@@ -84,7 +90,7 @@ func recordingVideoMaxUpload() int64 {
 
 // chatwootUploadRecording anexa o MP3 (e o MP4, se houver) na conversa do número
 // ligado como nota privada (não é reenviado ao cliente).
-func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path string, seconds int, videoPath string, videoSize int64) {
+func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path string, seconds int, videos []recordedVideo) {
 	jid, err := resolveRecipient(peerJID)
 	if err != nil {
 		return
@@ -116,21 +122,38 @@ func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path stri
 	if err := cfg.postAttachment(convID, caption, filepath.Base(path), "audio/mpeg", data, cwPrivate, "", "", 0, nil); err != nil {
 		s.log.Error("recording: upload no chatwoot falhou", "err", err)
 	}
-	if videoPath == "" {
-		return
+	for _, v := range videos {
+		s.chatwootPostVideo(cfg, convID, v, seconds)
 	}
-	vcap := "🎥 Vídeo da chamada · " + fmtDuration(seconds)
-	if videoSize > 0 && videoSize <= recordingVideoMaxUpload() {
-		if vdata, err := os.ReadFile(videoPath); err == nil {
-			if err := cfg.postAttachment(convID, vcap, filepath.Base(videoPath), "video/mp4", vdata, cwPrivate, "", "", 0, nil); err == nil {
+}
+
+// recordedVideoLabel é o título da nota de cada MP4.
+func recordedVideoLabel(kind string) string {
+	switch kind {
+	case "agent":
+		return "🎥 Vídeo da chamada (atendente)"
+	case "side_by_side":
+		return "🎥 Vídeo da chamada (lado a lado)"
+	case "contact":
+		return "🎥 Vídeo da chamada (contato)"
+	}
+	return "🎥 Vídeo da chamada"
+}
+
+// chatwootPostVideo anexa um MP4 como nota privada; grande demais vira link.
+func (s *Session) chatwootPostVideo(cfg ChatwootConfig, convID int, v recordedVideo, seconds int) {
+	vcap := recordedVideoLabel(v.Kind) + " · " + fmtDuration(seconds)
+	if v.Bytes > 0 && v.Bytes <= recordingVideoMaxUpload() {
+		if vdata, err := os.ReadFile(v.Path); err == nil {
+			err = cfg.postAttachment(convID, vcap, filepath.Base(v.Path), "video/mp4", vdata, cwPrivate, "", "", 0, nil)
+			if err == nil {
 				return
-			} else {
-				s.log.Warn("recording: upload do vídeo falhou, mandando link", "err", err)
 			}
+			s.log.Warn("recording: upload do vídeo falhou, mandando link", "err", err)
 		}
 	}
-	if u := recordingPublicURL(videoPath); u != "" {
-		_ = cfg.postText(convID, vcap+fmt.Sprintf(" (%.1f MB)\n%s\n_link válido por 48 h_", float64(videoSize)/(1<<20), u), cwPrivate, "", "", 0, nil)
+	if u := recordingPublicURL(v.Path); u != "" {
+		_ = cfg.postText(convID, vcap+fmt.Sprintf(" (%.1f MB)\n%s\n_link válido por 48 h_", float64(v.Bytes)/(1<<20), u), cwPrivate, "", "", 0, nil)
 	}
 }
 

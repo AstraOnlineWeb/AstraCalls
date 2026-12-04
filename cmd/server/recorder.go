@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"log/slog"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -90,24 +92,55 @@ type callRecorder struct {
 	finishedSecs int
 	finishedOK   bool
 
-	// Vídeo do interlocutor (opt-in: record_video). As unidades H264 (Annex B)
-	// vão para um arquivo temporário por uma goroutine própria; no fim o ffmpeg
-	// junta com o áudio mixado num MP4 sem recodificar o vídeo.
-	video        bool
-	vidCh        chan recVideo
-	vidDone      chan struct{}
-	vidPath      string
-	vidN         int
-	vidFirst     time.Duration
-	vidLast      time.Duration
-	vidKeySeen   bool
-	finishedMP4  string
-	finishedMP4N int64
+	// Vídeo (opt-in: record_video). Cada lado (contato e atendente) grava as
+	// unidades H264 (Annex B) num arquivo temporário por uma goroutine própria;
+	// no fim o ffmpeg monta o(s) MP4 conforme o formato escolhido.
+	video     bool
+	vidFormat string
+	vids      [2]*recVideoTrack
+	videos    []recordedVideo
 }
 
 type recVideo struct {
 	at time.Duration
 	au []byte
+}
+
+// Formatos da gravação de vídeo (record_video_format).
+const (
+	recVideoContact    = "contact"      // A: MP4 com o vídeo do contato + áudio
+	recVideoSeparate   = "separate"     // B: um MP4 por lado (contato e atendente)
+	recVideoSideBySide = "side_by_side" // C: os dois vídeos lado a lado (recodifica)
+)
+
+// normalizeRecVideoFormat devolve um formato válido (vazio/desconhecido = contact).
+func normalizeRecVideoFormat(f string) string {
+	switch strings.ToLower(strings.TrimSpace(f)) {
+	case recVideoSeparate, "b", "separados":
+		return recVideoSeparate
+	case recVideoSideBySide, "c", "sidebyside", "lado_a_lado":
+		return recVideoSideBySide
+	}
+	return recVideoContact
+}
+
+// recordedVideo é um MP4 pronto para entrega.
+type recordedVideo struct {
+	Kind  string // contact | agent | side_by_side
+	Path  string
+	Bytes int64
+}
+
+// recVideoTrack é a captura de um lado (contato ou atendente).
+type recVideoTrack struct {
+	name    string // contact | agent
+	ch      chan recVideo
+	done    chan struct{}
+	path    string
+	n       int
+	first   time.Duration
+	last    time.Duration
+	keySeen bool
 }
 
 func newCallRecorder(callID string, log *slog.Logger, start time.Time) *callRecorder {
@@ -122,81 +155,103 @@ func newCallRecorder(callID string, log *slog.Logger, start time.Time) *callReco
 	return r
 }
 
-// enableVideo liga a gravação do vídeo do interlocutor. Chamar logo após
+// enableVideo liga a gravação de vídeo no formato dado. Chamar logo após
 // newCallRecorder, antes de chegar mídia.
-func (r *callRecorder) enableVideo() {
+func (r *callRecorder) enableVideo(format string) {
 	if r == nil || r.video {
 		return
 	}
 	r.video = true
-	r.vidCh = make(chan recVideo, 256)
-	r.vidDone = make(chan struct{})
-	go r.videoLoop()
+	r.vidFormat = normalizeRecVideoFormat(format)
+	r.vids[sidePeer] = r.newVideoTrack("contact")
+	if r.vidFormat != recVideoContact {
+		r.vids[sideBrowser] = r.newVideoTrack("agent")
+	}
 }
 
-// writePeerVideo enfileira uma unidade H264 do interlocutor sem bloquear.
+func (r *callRecorder) newVideoTrack(name string) *recVideoTrack {
+	t := &recVideoTrack{name: name, ch: make(chan recVideo, 256), done: make(chan struct{})}
+	go r.videoLoop(t)
+	return t
+}
+
+// writePeerVideo / writeAgentVideo enfileiram uma unidade H264 sem bloquear.
 func (r *callRecorder) writePeerVideo(au []byte) {
-	if r == nil || !r.video || len(au) == 0 {
+	if r == nil || !r.video {
 		return
 	}
-	r.pushVideo(time.Since(r.start), au)
+	r.pushVideo(sidePeer, time.Since(r.start), au)
 }
 
-// pushVideo é o writePeerVideo com o instante explícito (testes).
-func (r *callRecorder) pushVideo(at time.Duration, au []byte) {
+func (r *callRecorder) writeAgentVideo(au []byte) {
+	if r == nil || !r.video {
+		return
+	}
+	r.pushVideo(sideBrowser, time.Since(r.start), au)
+}
+
+// pushVideo é o write com o lado e o instante explícitos (testes).
+func (r *callRecorder) pushVideo(side recSide, at time.Duration, au []byte) {
+	t := r.vids[side]
+	if t == nil || len(au) == 0 {
+		return
+	}
 	cp := make([]byte, len(au))
 	copy(cp, au)
-	v := recVideo{at: at, au: cp}
 	r.sendMu.RLock()
 	defer r.sendMu.RUnlock()
 	if r.closed {
 		return
 	}
 	select {
-	case r.vidCh <- v:
+	case t.ch <- recVideo{at: at, au: cp}:
 	default: // sobrecarga: descarta (a ligação ao vivo tem prioridade)
 	}
 }
 
-// videoLoop grava as unidades H264 em disco a partir do 1º quadro-chave.
-func (r *callRecorder) videoLoop() {
-	defer close(r.vidDone)
+// videoLoop grava as unidades H264 de um lado em disco a partir do 1º
+// quadro-chave (sem ele o começo sai corrompido).
+func (r *callRecorder) videoLoop(t *recVideoTrack) {
+	defer close(t.done)
 	var f *os.File
 	defer func() {
 		if f != nil {
 			_ = f.Close()
 		}
 	}()
-	for v := range r.vidCh {
-		if !r.vidKeySeen {
+	drain := func() {
+		for range t.ch {
+		}
+	}
+	for v := range t.ch {
+		if !t.keySeen {
 			if !h264HasIDR(v.au) {
-				continue // sem quadro-chave o começo do vídeo sai corrompido
+				continue
 			}
-			r.vidKeySeen = true
+			t.keySeen = true
 		}
 		if f == nil {
 			dir := recordingDir()
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				r.log.Warn("recording video: dir", "err", err)
-				for range r.vidCh {
-				}
+				drain()
 				return
 			}
-			r.vidPath = filepath.Join(dir, r.callID+".video.h264")
+			t.path = filepath.Join(dir, r.callID+"."+t.name+".h264")
 			var err error
-			if f, err = os.Create(r.vidPath); err != nil {
+			if f, err = os.Create(t.path); err != nil {
 				r.log.Warn("recording video: create", "err", err)
-				for range r.vidCh {
-				}
+				t.path = ""
+				drain()
 				return
 			}
-			r.vidFirst = v.at
+			t.first = v.at
 		}
 		if _, err := f.Write(v.au); err != nil {
 			continue
 		}
-		r.vidLast = v.at
-		r.vidN++
+		t.last = v.at
+		t.n++
 	}
 }
 
@@ -259,8 +314,10 @@ func (r *callRecorder) closeFrames() {
 	}
 	r.closed = true
 	close(r.frames)
-	if r.vidCh != nil {
-		close(r.vidCh)
+	for _, t := range r.vids {
+		if t != nil {
+			close(t.ch)
+		}
 	}
 }
 
@@ -369,42 +426,145 @@ func (r *callRecorder) finish() (path string, seconds int, ok bool) {
 	return r.finishedPath, r.finishedSecs, r.finishedOK
 }
 
-// finishVideo junta o vídeo do interlocutor (H264 cru) com o MP3 num MP4. Sem
-// recodificar o vídeo: o fps vem da contagem real de quadros e o atraso do 1º
-// quadro em relação ao início do áudio entra como -itsoffset.
+// finishVideo monta o(s) MP4 no formato escolhido e apaga os H264 crus. A e B
+// não recodificam (só empacotam o H264 com o áudio); C recodifica (hstack).
 func (r *callRecorder) finishVideo(dir, mp3 string) {
 	if !r.video {
 		return
 	}
-	<-r.vidDone
-	if r.vidPath == "" {
+	var ok []*recVideoTrack
+	for _, t := range r.vids {
+		if t == nil {
+			continue
+		}
+		<-t.done
+		if t.path == "" {
+			continue
+		}
+		defer os.Remove(t.path)
+		if t.n < 10 || (t.last-t.first).Seconds() < 1 {
+			r.log.Info("recording video: pouco vídeo", "call_id", r.callID, "lado", t.name, "frames", t.n)
+			continue
+		}
+		ok = append(ok, t)
+	}
+	if len(ok) == 0 {
 		return
 	}
-	defer os.Remove(r.vidPath)
-	span := (r.vidLast - r.vidFirst).Seconds()
-	if r.vidN < 10 || span < 1 {
-		r.log.Info("recording video: pouco vídeo, só o MP3", "call_id", r.callID, "frames", r.vidN)
-		return
+	audioZero := float64(r.offset) / recSampleRate
+	byName := map[string]*recVideoTrack{}
+	for _, t := range ok {
+		byName[t.name] = t
 	}
-	fps := float64(r.vidN-1) / span
+	switch {
+	case r.vidFormat == recVideoSideBySide && byName["contact"] != nil && byName["agent"] != nil:
+		out := filepath.Join(dir, r.callID+".mp4")
+		if r.muxSideBySide(out, byName["contact"], byName["agent"], mp3, audioZero) {
+			r.addVideo("side_by_side", out)
+			return
+		}
+		// falhou a composição: entrega ao menos o do contato
+		fallthrough
+	case r.vidFormat == recVideoContact || r.vidFormat == recVideoSideBySide:
+		if t := byName["contact"]; t != nil {
+			out := filepath.Join(dir, r.callID+".mp4")
+			if r.muxCopy(out, t, mp3, audioZero) {
+				r.addVideo("contact", out)
+			}
+		} else if t := byName["agent"]; t != nil { // só o atendente tinha vídeo
+			out := filepath.Join(dir, r.callID+".mp4")
+			if r.muxCopy(out, t, mp3, audioZero) {
+				r.addVideo("agent", out)
+			}
+		}
+	default: // separate
+		for _, t := range ok {
+			out := filepath.Join(dir, r.callID+"."+t.name+".mp4")
+			if t.name == "contact" {
+				out = filepath.Join(dir, r.callID+".mp4")
+			}
+			if r.muxCopy(out, t, mp3, audioZero) {
+				r.addVideo(t.name, out)
+			}
+		}
+	}
+}
+
+func (r *callRecorder) addVideo(kind, path string) {
+	if st, err := os.Stat(path); err == nil {
+		r.videos = append(r.videos, recordedVideo{Kind: kind, Path: path, Bytes: st.Size()})
+	}
+}
+
+// trackRate devolve o fps real da captura e o atraso do 1º quadro em relação
+// ao início do áudio.
+func trackRate(t *recVideoTrack, audioZero float64) (fps, delay float64) {
+	fps = float64(t.n-1) / (t.last - t.first).Seconds()
 	if fps < 1 {
 		fps = 1
 	} else if fps > 60 {
 		fps = 60
 	}
-	delay := r.vidFirst.Seconds() - float64(r.offset)/recSampleRate
+	delay = t.first.Seconds() - audioZero
 	if delay < 0 {
 		delay = 0
 	}
-	out := filepath.Join(dir, r.callID+".mp4")
-	args := []string{"-y", "-fflags", "+genpts", "-r", strconv.FormatFloat(fps, 'f', 3, 64)}
+	return fps, delay
+}
+
+func videoInputArgs(t *recVideoTrack, audioZero float64) []string {
+	fps, delay := trackRate(t, audioZero)
+	args := []string{"-fflags", "+genpts", "-r", strconv.FormatFloat(fps, 'f', 3, 64)}
 	if delay > 0.05 {
 		args = append(args, "-itsoffset", strconv.FormatFloat(delay, 'f', 3, 64))
 	}
-	args = append(args, "-f", "h264", "-i", r.vidPath, "-i", mp3,
-		"-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "64k",
-		"-movflags", "+faststart", out)
-	cmd := exec.Command("ffmpeg", args...)
+	return append(args, "-f", "h264", "-i", t.path)
+}
+
+// muxCopy: H264 de um lado + MP3 → MP4, sem recodificar o vídeo (A e B).
+func (r *callRecorder) muxCopy(out string, t *recVideoTrack, mp3 string, audioZero float64) bool {
+	args := append([]string{"-y"}, videoInputArgs(t, audioZero)...)
+	args = append(args, "-i", mp3, "-map", "0:v:0", "-map", "1:a:0",
+		"-c:v", "copy", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", out)
+	return r.runFFmpeg(out, args)
+}
+
+// muxSideBySide: contato à esquerda, atendente à direita (240 px de altura cada),
+// recodificado em H264 (C). Cada lado entra na timeline pelo próprio atraso
+// (setpts) e a saída tem a duração do áudio (-t) — sem isso o ffmpeg chegou a
+// gerar quadros sem fim e passar de 3 GB de RAM.
+func (r *callRecorder) muxSideBySide(out string, contact, agent *recVideoTrack, mp3 string, audioZero float64) bool {
+	cfps, cdelay := trackRate(contact, audioZero)
+	afps, adelay := trackRate(agent, audioZero)
+	dur := float64(len(r.mixed)) / recSampleRate
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
+	args := []string{"-y",
+		"-r", f(cfps), "-f", "h264", "-i", contact.path,
+		"-r", f(afps), "-f", "h264", "-i", agent.path,
+		"-i", mp3,
+		"-filter_complex",
+		"[0:v]setpts=PTS-STARTPTS+" + f(cdelay) + "/TB,scale=-2:240,setsar=1[a];" +
+			"[1:v]setpts=PTS-STARTPTS+" + f(adelay) + "/TB,scale=-2:240,setsar=1[b];" +
+			"[a][b]hstack=inputs=2,format=yuv420p[v]",
+		"-map", "[v]", "-map", "2:a:0",
+		"-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1", "-r", "15",
+		"-c:a", "aac", "-b:a", "64k", "-t", f(dur), "-movflags", "+faststart", out}
+	return r.runFFmpeg(out, args)
+}
+
+// Limites de cada ffmpeg da gravação: memória virtual (KB) e tempo. Um comando
+// que sai do controle falha sozinho em vez de derrubar a VPS por falta de RAM.
+const (
+	recFFmpegMemKB   = 1_500_000
+	recFFmpegTimeout = 10 * time.Minute
+)
+
+func (r *callRecorder) runFFmpeg(out string, args []string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), recFFmpegTimeout)
+	defer cancel()
+	// sh -c 'ulimit -v N; exec ffmpeg "$@"' — o limite vale só para este ffmpeg
+	sh := append([]string{"-c", "ulimit -v " + strconv.Itoa(recFFmpegMemKB) + " 2>/dev/null; exec ffmpeg \"$@\"", "ffmpeg"}, args...)
+	cmd := exec.CommandContext(ctx, "sh", sh...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
@@ -412,13 +572,11 @@ func (r *callRecorder) finishVideo(dir, mp3 string) {
 		if len(msg) > 400 {
 			msg = msg[len(msg)-400:]
 		}
-		r.log.Warn("recording video: mp4 falhou", "call_id", r.callID, "err", err, "ffmpeg", msg)
+		r.log.Warn("recording video: ffmpeg falhou", "call_id", r.callID, "out", filepath.Base(out), "err", err, "ffmpeg", msg)
 		_ = os.Remove(out)
-		return
+		return false
 	}
-	if st, err := os.Stat(out); err == nil {
-		r.finishedMP4, r.finishedMP4N = out, st.Size()
-	}
+	return true
 }
 
 // encodeMP3 escreve o PCM float32 mono @ 16 kHz num MP3 via ffmpeg (presente no

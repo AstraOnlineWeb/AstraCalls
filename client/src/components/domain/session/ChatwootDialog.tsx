@@ -34,6 +34,7 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
   const [form, setForm] = useState({ ...empty });
   const [mirrorApi, setMirrorApi] = useState(false);
   const [recordVideo, setRecordVideo] = useState(false);
+  const [recordVideoFormat, setRecordVideoFormat] = useState("contact");
   // controle da stack (WACALLS_RECORDING_VIDEO): allow | off | on
   const { data: srvCfg } = useQuery({
     queryKey: ["config-recordingvideo"],
@@ -55,6 +56,7 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
         const c = r.chatwoot || ({} as typeof r.chatwoot);
         setMirrorApi(!!c.mirror_api);
         setRecordVideo(!!c.record_video);
+        setRecordVideoFormat(c.record_video_format || "contact");
         setImportHistory(!!c.import_history);
         setImportDays(
           c.import_history_days ? String(c.import_history_days) : "30",
@@ -84,6 +86,7 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
         inbox_identifier: form.inbox_identifier.trim(),
         mirror_api: mirrorApi,
         record_video: recordVideo,
+        record_video_format: recordVideoFormat,
         import_history: importHistory,
         import_history_days: Number(importDays) || 30,
       });
@@ -233,27 +236,50 @@ export const ChatwootDialog = ({ sid }: { sid: string }) => {
           </label>
 
           {videoMode !== "off" && (
-            <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border p-3">
-              <span className="space-y-0.5">
-                <span className="block text-sm font-medium">
-                  Gravar vídeo das ligações
+            <div className="rounded-lg border p-3">
+              <label className="flex cursor-pointer items-start justify-between gap-4">
+                <span className="space-y-0.5">
+                  <span className="block text-sm font-medium">
+                    Gravar vídeo das ligações
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    Com a gravação da conta ligada, as ligações de vídeo também
+                    geram MP4. Vai como nota privada (ou link, se for grande) e
+                    no webhook. Ocupa mais disco.
+                    {videoMode === "on" && (
+                      <b> Ligado pelo servidor para todas as contas.</b>
+                    )}
+                  </span>
                 </span>
-                <span className="block text-xs text-muted-foreground">
-                  Com a gravação da conta ligada, as ligações de vídeo também
-                  geram um MP4 (vídeo do contato + áudio). Vai como nota privada
-                  (ou link, se for grande) e no webhook. Ocupa mais disco.
-                  {videoMode === "on" && (
-                    <b> Ligado pelo servidor para todas as contas.</b>
-                  )}
-                </span>
-              </span>
-              <Switch
-                checked={videoMode === "on" || recordVideo}
-                disabled={videoMode === "on"}
-                onCheckedChange={setRecordVideo}
-                aria-label="Gravar vídeo das ligações"
-              />
-            </label>
+                <Switch
+                  checked={videoMode === "on" || recordVideo}
+                  disabled={videoMode === "on"}
+                  onCheckedChange={setRecordVideo}
+                  aria-label="Gravar vídeo das ligações"
+                />
+              </label>
+              {(videoMode === "on" || recordVideo) && (
+                <div className="mt-3 space-y-1.5">
+                  <Label htmlFor="cw-rec-format">Formato do vídeo</Label>
+                  <select
+                    id="cw-rec-format"
+                    value={recordVideoFormat}
+                    onChange={(e) => setRecordVideoFormat(e.target.value)}
+                    className="h-9 w-full rounded-md border bg-background px-3 text-sm"
+                  >
+                    <option value="contact">
+                      Vídeo do contato + áudio (1 arquivo, leve)
+                    </option>
+                    <option value="separate">
+                      Contato e atendente separados (2 arquivos, leve)
+                    </option>
+                    <option value="side_by_side">
+                      Lado a lado (1 arquivo, pesa no servidor)
+                    </option>
+                  </select>
+                </div>
+              )}
+            </div>
           )}
 
           <div className="rounded-lg border p-3">
