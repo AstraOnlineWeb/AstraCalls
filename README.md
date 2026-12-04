@@ -287,6 +287,7 @@ npm run dev      # Vite na :5173, faz proxy de /api → http://localhost:8080
 | `WACALLS_RTP_PORT_MIN` / `_MAX` | `40000` / `40049` | Faixa fixa de portas RTP do SIP (publique em `mode=host`) |
 | `WACALLS_SIP_DEBUG` | off | Logs detalhados de mídia SIP/grupo (**só para diagnóstico** — gera muito log) |
 | `WACALLS_GROUP_CALLS` | off | `1` liga a chamada em grupo (experimental) |
+| `WACALLS_LINK_PREVIEW` | on | Prévia (título, descrição e miniatura do Open Graph) no texto com link que sai do Chatwoot; a busca usa a guarda anti-SSRF e prazo de 3 s. `0` desliga |
 
 > **Gravação de chamada (opt-in por sessão).** Ligue em `PUT /api/sessions/{sid}/recording {"enabled":true}`
 > (ou pelo toggle "Gravar" no painel). O áudio dos dois lados é mixado num MP3 mono 16 kHz
