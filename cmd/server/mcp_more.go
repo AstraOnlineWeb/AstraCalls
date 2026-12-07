@@ -137,6 +137,22 @@ func mp(kv ...any) map[string]any {
 }
 
 var mcpMoreRoutes = []mcpRoute{
+	// ----- mensagens: tipos novos (dez/2026) -----
+	{name: "send_album", title: "Enviar álbum", method: "POST", path: "/messages/album",
+		desc: "Envia 2 a 30 fotos/vídeos num bloco só (álbum). Cada item: url ou base64, caption opcional, type image|video (opcional).",
+		props: mp("to", argTo, "items", map[string]any{"type": "array", "description": "Itens do álbum.", "items": map[string]any{
+			"type": "object", "properties": map[string]any{"url": pStr("URL da mídia."), "base64": pStr("Mídia em base64."),
+				"caption": pStr("Legenda."), "type": pStr("image ou video.")}}}),
+		required: []string{"to", "items"}},
+	{name: "request_phone_number", title: "Pedir número do contato", method: "POST", path: "/messages/request-phone",
+		desc:  "Pede ao contato que compartilhe o telefone (útil quando ele só aparece como LID).",
+		props: mp("to", argTo), required: []string{"to"}},
+	{name: "request_location", title: "Pedir localização", method: "POST", path: "/messages/request-location",
+		desc:  "Envia o botão \"Enviar localização\" para o contato. text opcional vai antes como mensagem comum.",
+		props: mp("to", argTo, "text", pStr("Texto antes do pedido (opcional).")), required: []string{"to"}},
+	{name: "send_view_once_text", title: "Enviar texto de visualização única", method: "POST", path: "/messages/view-once-text",
+		desc:  "Texto que some depois de lido.",
+		props: mp("to", argTo, "text", argText), required: []string{"to", "text"}},
 	// ----- mensagens: outros tipos -----
 	{name: "send_sticker", title: "Enviar figurinha", method: "POST", path: "/messages/sticker",
 		desc:  "Envia uma figurinha (WebP, PNG ou JPG; é convertida). Informe url ou base64.",

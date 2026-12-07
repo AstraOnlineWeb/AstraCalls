@@ -112,6 +112,9 @@ func newSessionStore(ctx context.Context, db *sql.DB) (*sessionStore, error) {
 		return nil, err
 	}
 	_, _ = db.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_messages (status, send_at)`)
+	// agendamento genérico (sendAt em qualquer /messages/*): rota + 1ª hora marcada
+	_, _ = db.ExecContext(ctx, `ALTER TABLE scheduled_messages ADD COLUMN IF NOT EXISTS route TEXT`)
+	_, _ = db.ExecContext(ctx, `ALTER TABLE scheduled_messages ADD COLUMN IF NOT EXISTS first_send_at BIGINT`)
 
 	// Fila de reentrega das entradas do Chatwoot (ver chatwoot_outbox.go). Sobrevive
 	// a restart do AstraCalls: se o Chatwoot cai, a mensagem fica aqui e é reentregue

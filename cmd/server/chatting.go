@@ -121,6 +121,8 @@ func (s *server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 		Name            string   `json:"name"`
 		Options         []string `json:"options"`
 		MultipleAnswers bool     `json:"multipleAnswers"`
+		// o contato pode sugerir uma opção nova na enquete
+		AllowAddOption bool `json:"allowAddOption"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.Name) == "" || len(b.Options) < 2 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name and at least 2 options required"})
@@ -130,7 +132,11 @@ func (s *server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	if b.MultipleAnswers {
 		selectable = 0 // 0 = múltipla escolha sem limite
 	}
-	s.send(sess, w, r, b.To, sess.client.BuildPollCreation(b.Name, b.Options, selectable))
+	poll := sess.client.BuildPollCreation(b.Name, b.Options, selectable)
+	if b.AllowAddOption && poll.GetPollCreationMessage() != nil {
+		poll.PollCreationMessage.AllowAddOption = proto.Bool(true)
+	}
+	s.send(sess, w, r, b.To, poll)
 }
 
 // POST /api/sessions/{sid}/messages/link-preview  {to, url, text?, title?, description?}

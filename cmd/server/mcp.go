@@ -75,6 +75,13 @@ type mcpTool struct {
 // (o modelo às vezes manda número como string, lista como "a, b").
 type mcpArgs map[string]any
 
+// argSendAt agenda o envio (todas as ferramentas send_*/request_*).
+var argSendAt = pStr("Opcional: agenda o envio. Data ISO 8601 (ex.: 2026-12-10T09:00:00-03:00) ou epoch em ms. Sem isso, envia agora.")
+
+func mcpIsSendTool(name string) bool {
+	return strings.HasPrefix(name, "send_") || strings.HasPrefix(name, "request_")
+}
+
 func (a mcpArgs) str(k string) string {
 	switch v := a[k].(type) {
 	case string:
@@ -338,7 +345,7 @@ var mcpTools = []mcpTool{
 		Name: "send_poll", Title: "Enviar enquete",
 		Description: "Envia uma enquete com 2 a 12 opções.",
 		Props: map[string]any{"to": argTo, "name": pStr("Pergunta da enquete."), "options": pList("Opções."),
-			"multipleAnswers": pBool("Permitir várias respostas.")},
+			"multipleAnswers": pBool("Permitir várias respostas."), "allowAddOption": pBool("O contato pode sugerir uma opção nova.")},
 		Required: []string{"to", "name", "options"},
 		Build: func(a mcpArgs) (mcpCall, error) {
 			to, err := a.need("to")
@@ -354,7 +361,8 @@ var mcpTools = []mcpTool{
 				return mcpCall{}, errors.New("a enquete precisa de pelo menos 2 opções")
 			}
 			return mcpCall{Method: "POST", Path: "/messages/poll", Body: map[string]any{
-				"to": to, "name": name, "options": opts, "multipleAnswers": a.boolean("multipleAnswers")}}, nil
+				"to": to, "name": name, "options": opts, "multipleAnswers": a.boolean("multipleAnswers"),
+				"allowAddOption": a.boolean("allowAddOption")}}, nil
 		},
 	},
 	{
@@ -863,6 +871,9 @@ func (t mcpTool) schema(sc mcpScope) map[string]any {
 	if !t.NoSession && !sc.scoped() {
 		props["session"] = argSession
 	}
+	if mcpIsSendTool(t.Name) {
+		props["sendAt"] = argSendAt
+	}
 	s := map[string]any{"type": "object", "properties": props}
 	if len(t.Required) > 0 {
 		s["required"] = t.Required
@@ -1066,6 +1077,12 @@ func (s *server) mcpRunTool(r *http.Request, t mcpTool, a mcpArgs, sc mcpScope) 
 	if err != nil {
 		return mcpText(err.Error(), true)
 	}
+	// agendamento: sendAt vai no corpo de qualquer envio (/messages/*)
+	if at := a.str("sendAt"); at != "" && mcpIsSendTool(t.Name) && strings.HasPrefix(call.Path, "/messages/") {
+		if body, ok := call.Body.(map[string]any); ok {
+			body["sendAt"] = at
+		}
+	}
 	if sc.scoped() {
 		if _, ok := s.sessions.Get(sc.SessionID); !ok {
 			return mcpText("a sessão desta chave não existe mais", true)
@@ -1134,7 +1151,11 @@ func (s *server) mcpInvoke(r *http.Request, call mcpCall) (int, []byte) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Client-Id", "mcp")
 	rec := httptest.NewRecorder()
-	s.apiMux.ServeHTTP(rec, req)
+	if s.apiHandler != nil {
+		s.apiHandler.ServeHTTP(rec, req)
+	} else {
+		s.apiMux.ServeHTTP(rec, req)
+	}
 	return rec.Code, rec.Body.Bytes()
 }
 

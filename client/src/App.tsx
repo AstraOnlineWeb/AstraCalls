@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { CallsPage } from "@/pages/CallsPage";
 import { SessionPairing } from "@/components/domain/session/SessionPairing";
 import { SessionHeader } from "@/components/domain/session/SessionHeader";
+import { SessionWarnings } from "@/components/domain/session/SessionWarnings";
 import { IncomingCallModal } from "@/components/domain/call/IncomingCallModal";
 import { TransferOfferModal } from "@/components/domain/call/TransferOfferModal";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -37,6 +38,7 @@ export const App = () => {
         ) : active ? (
           <div className="space-y-6">
             <SessionHeader session={active} />
+            <SessionWarnings session={active} />
             {active.paired ? <CallsPage sid={active.id} /> : <SessionPairing session={active} />}
           </div>
         ) : (

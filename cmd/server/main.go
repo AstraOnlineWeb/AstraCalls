@@ -55,6 +55,7 @@ func main() {
 	maxCalls := flag.Int("max-calls-per-session", envInt("WACALLS_MAX_CALLS", 8), "max concurrent calls per session (0 = unlimited)")
 	flag.Parse()
 	configureDeviceIdentity()
+	uaPlatform := configureUserAgentPlatform()
 
 	level := slog.LevelInfo
 	if *debug {
@@ -62,6 +63,9 @@ func main() {
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(log)
+	if uaPlatform != "web" {
+		log.Warn("EXPERIMENTAL: plataforma anunciada ao WhatsApp trocada (WACALLS_UA_PLATFORM); risco de restrição", "platform", uaPlatform)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

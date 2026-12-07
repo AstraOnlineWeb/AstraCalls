@@ -30,6 +30,10 @@ type scheduledRow struct {
 	Status    string          `json:"status"`
 	LastError string          `json:"lastError,omitempty"`
 	CreatedAt int64           `json:"createdAt"`
+	// Route != "": agendamento genérico (sendAt em qualquer /messages/*); Msg é o
+	// corpo JSON do pedido, repetido no mux na hora. Vazio: Msg é protojson.
+	Route       string `json:"route,omitempty"`
+	FirstSendAt int64  `json:"-"`
 }
 
 func (s *sessionStore) enqueueScheduled(ctx context.Context, sessionID, toJID string, msg []byte, sendAt, createdAt int64) (int64, error) {
@@ -42,7 +46,7 @@ func (s *sessionStore) enqueueScheduled(ctx context.Context, sessionID, toJID st
 
 func (s *sessionStore) dueScheduled(ctx context.Context, now int64, limit int) ([]scheduledRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, session_id, to_jid, msg, send_at, status, COALESCE(last_error,''), created_at
+		`SELECT id, session_id, to_jid, msg, send_at, status, COALESCE(last_error,''), created_at, COALESCE(route,''), COALESCE(first_send_at, send_at)
 		 FROM scheduled_messages WHERE status = 'pending' AND send_at <= $1 ORDER BY send_at LIMIT $2`, now, limit)
 	if err != nil {
 		return nil, err
@@ -53,7 +57,7 @@ func (s *sessionStore) dueScheduled(ctx context.Context, now int64, limit int) (
 
 func (s *sessionStore) listScheduled(ctx context.Context, sessionID string, limit int) ([]scheduledRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, session_id, to_jid, msg, send_at, status, COALESCE(last_error,''), created_at
+		`SELECT id, session_id, to_jid, msg, send_at, status, COALESCE(last_error,''), created_at, COALESCE(route,''), COALESCE(first_send_at, send_at)
 		 FROM scheduled_messages WHERE session_id = $1 ORDER BY send_at DESC LIMIT $2`, sessionID, limit)
 	if err != nil {
 		return nil, err
@@ -86,7 +90,7 @@ func scanScheduled(rows interface {
 	for rows.Next() {
 		var r scheduledRow
 		var msg []byte
-		if err := rows.Scan(&r.ID, &r.SessionID, &r.ToJID, &msg, &r.SendAt, &r.Status, &r.LastError, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.SessionID, &r.ToJID, &msg, &r.SendAt, &r.Status, &r.LastError, &r.CreatedAt, &r.Route, &r.FirstSendAt); err != nil {
 			return nil, err
 		}
 		if withMsg {
@@ -127,9 +131,41 @@ func (m *SessionManager) drainScheduled(ctx context.Context) {
 
 func (m *SessionManager) sendScheduled(ctx context.Context, row scheduledRow) {
 	sess, ok := m.Get(row.SessionID)
-	if !ok {
-		// sessão offline agora: adia ~1min sem marcar como falha.
-		_ = m.store.markScheduledFuture(ctx, row.ID, nowMillis()+60_000)
+	if !ok || sess.client == nil || !sess.client.IsConnected() {
+		// sessão fora agora: tenta de minuto em minuto por até 1 h após a hora marcada.
+		if nowMillis()-row.FirstSendAt > scheduleOffline.Milliseconds() {
+			_ = m.store.markScheduled(ctx, row.ID, "failed", "sessão desconectada na hora do envio")
+			if ok {
+				sess.notifyScheduled(row, "failed", "sessão desconectada na hora do envio", nil)
+			}
+			return
+		}
+		_ = m.store.markScheduledFuture(ctx, row.ID, nowMillis()+scheduleRetryWait.Milliseconds())
+		return
+	}
+	if row.Route != "" {
+		if m.routeRunner == nil {
+			_ = m.store.markScheduled(ctx, row.ID, "failed", "agendador sem API")
+			return
+		}
+		sctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		code, out := m.routeRunner(sctx, row)
+		cancel()
+		if code < 200 || code > 299 {
+			msg := strings.TrimSpace(string(out))
+			if len(msg) > 300 {
+				msg = msg[:300]
+			}
+			m.log.Warn("scheduler: envio agendado falhou", "id", row.ID, "route", row.Route, "code", code)
+			_ = m.store.markScheduled(ctx, row.ID, "failed", strconv.Itoa(code)+": "+msg)
+			sess.notifyScheduled(row, "failed", msg, nil)
+			return
+		}
+		_ = m.store.markScheduled(ctx, row.ID, "sent", "")
+		var resp any
+		_ = json.Unmarshal(out, &resp)
+		sess.notifyScheduled(row, "sent", "", resp)
+		m.log.Info("scheduler: envio agendado feito", "id", row.ID, "route", row.Route)
 		return
 	}
 	var msg waE2E.Message
@@ -144,15 +180,32 @@ func (m *SessionManager) sendScheduled(ctx context.Context, row scheduledRow) {
 		return
 	}
 	sctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	_, err = sess.sendAndMark(sctx, jid, &msg)
+	id, err := sess.sendAndMark(sctx, jid, &msg)
 	cancel()
 	if err != nil {
 		m.log.Warn("scheduler: envio falhou", "id", row.ID, "err", err)
 		_ = m.store.markScheduled(ctx, row.ID, "failed", err.Error())
+		sess.notifyScheduled(row, "failed", err.Error(), nil)
 		return
 	}
 	_ = m.store.markScheduled(ctx, row.ID, "sent", "")
+	sess.notifyScheduled(row, "sent", "", map[string]any{"id": id})
 	m.log.Info("scheduler: mensagem agendada enviada", "id", row.ID, "to", row.ToJID)
+}
+
+// notifyScheduled avisa no webhook (evento "scheduled") o resultado do envio.
+func (s *Session) notifyScheduled(row scheduledRow, status, errMsg string, resp any) {
+	data := map[string]any{
+		"scheduledId": row.ID, "status": status, "to": row.ToJID,
+		"sendAt": row.FirstSendAt, "route": row.Route,
+	}
+	if errMsg != "" {
+		data["error"] = errMsg
+	}
+	if resp != nil {
+		data["response"] = resp
+	}
+	s.dispatchWebhook("scheduled", data)
 }
 
 // markScheduledFuture adia a hora de envio sem mudar o status (sessão offline).
@@ -236,6 +289,42 @@ func (s *server) handleListScheduled(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"scheduled": rows})
+}
+
+// PATCH /api/sessions/{sid}/schedule/{id} {sendAt | delaySeconds}: reagenda uma pendência.
+func (s *server) handleRescheduleScheduled(w http.ResponseWriter, r *http.Request) {
+	sess := s.sessionByID(w, r.PathValue("sid"))
+	if sess == nil {
+		return
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.UseNumber()
+	var body map[string]any
+	if err := dec.Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON inválido"})
+		return
+	}
+	at, has, err := parseSendAt(body, time.Now())
+	if err != nil || !has {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": errBadSendAt.Error()})
+		return
+	}
+	if !at.After(time.Now()) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "sendAt deve ser no futuro"})
+		return
+	}
+	res, err := sess.mgr.store.db.ExecContext(r.Context(),
+		`UPDATE scheduled_messages SET send_at = $1, first_send_at = $1 WHERE id = $2 AND session_id = $3 AND status = 'pending'`,
+		at.UnixMilli(), parseInt64(r.PathValue("id")), sess.id)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "agendamento não encontrado ou já processado"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "pending", "sendAt": at.UnixMilli(), "sendAtIso": at.Format(time.RFC3339)})
 }
 
 // DELETE /api/sessions/{sid}/schedule/{id}

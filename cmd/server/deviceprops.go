@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
+	"go.mau.fi/whatsmeow/proto/waWa6"
 	"go.mau.fi/whatsmeow/store"
 )
 
@@ -30,4 +31,31 @@ func configureDeviceIdentity() (name, browser string) {
 	store.DeviceProps.Os = &name
 	store.DeviceProps.PlatformType = platform.Enum()
 	return name, browser
+}
+
+// configureUserAgentPlatform (EXPERIMENTAL, desligado por padrão) troca a
+// plataforma que o AstraCalls anuncia ao conectar. Com android/smb_android
+// (conta Business) ou ios/smb_ios, o WhatsApp passa a entregar mídia de
+// VISUALIZAÇÃO ÚNICA aos aparelhos conectados (relatos de dez/2026). RISCO:
+// houve números banidos usando isto; teste só em número descartável.
+//
+//	WACALLS_UA_PLATFORM = web (padrão) | android | smb_android | ios | smb_ios | ipad
+//
+// Vale para todas as sessões do processo, a partir da próxima conexão.
+func configureUserAgentPlatform() string {
+	v := strings.ToLower(strings.TrimSpace(envStr("WACALLS_UA_PLATFORM", "web")))
+	p, ok := map[string]waWa6.ClientPayload_UserAgent_Platform{
+		"android":     waWa6.ClientPayload_UserAgent_ANDROID,
+		"smb_android": waWa6.ClientPayload_UserAgent_SMB_ANDROID,
+		"ios":         waWa6.ClientPayload_UserAgent_IOS,
+		"smb_ios":     waWa6.ClientPayload_UserAgent_SMB_IOS,
+		"ipad":        waWa6.ClientPayload_UserAgent_IPAD,
+	}[v]
+	if !ok {
+		return "web"
+	}
+	if store.BaseClientPayload.UserAgent != nil {
+		store.BaseClientPayload.UserAgent.Platform = p.Enum()
+	}
+	return v
 }

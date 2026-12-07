@@ -125,12 +125,17 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/sessions/{sid}/schedule", s.handleSchedule)
 	mux.HandleFunc("GET /api/sessions/{sid}/schedule", s.handleListScheduled)
 	mux.HandleFunc("DELETE /api/sessions/{sid}/schedule/{id}", s.handleCancelScheduled)
+	mux.HandleFunc("PATCH /api/sessions/{sid}/schedule/{id}", s.handleRescheduleScheduled)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/document", s.handleSendDocument)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/sticker", s.handleSendSticker)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/sound-sticker", s.handleSendSoundSticker)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/location", s.handleSendLocation)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/contact", s.handleSendContact)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/poll", s.handleSendPoll)
+	mux.HandleFunc("POST /api/sessions/{sid}/messages/album", s.handleSendAlbum)
+	mux.HandleFunc("POST /api/sessions/{sid}/messages/request-phone", s.handleSendRequestPhone)
+	mux.HandleFunc("POST /api/sessions/{sid}/messages/request-location", s.handleSendRequestLocation)
+	mux.HandleFunc("POST /api/sessions/{sid}/messages/view-once-text", s.handleSendViewOnceText)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/pix", s.handleSendPix)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/product", s.handleSendProduct)
 	mux.HandleFunc("POST /api/sessions/{sid}/messages/product-native", s.handleSendProductNative)
@@ -312,7 +317,9 @@ func (s *server) routes() http.Handler {
 		}
 	}
 	s.apiMux = mux
-	var handler http.Handler = mux
+	s.apiHandler = s.withSchedule(mux)
+	s.sessions.routeRunner = s.runScheduledRoute
+	var handler http.Handler = s.apiHandler
 	if key := os.Getenv("WACALLS_API_KEY"); key != "" {
 		handler = withAuth(handler, key, os.Getenv("WACALLS_WIDGET_KEY"), func(sid string) (int, int) {
 			return s.sessions.accountIDForSession(sid), s.sessions.inboxIDForSession(sid)

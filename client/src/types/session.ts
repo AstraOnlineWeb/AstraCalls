@@ -25,4 +25,14 @@ export type SessionInfo = {
   sip_ext_status?: string;
   sip_ext_error?: string;
   sip_ext_inbound_mode?: "originate" | "agent" | "auto";
+  /** aparelhos conectados à conta além do celular (-1 = ainda não lido) */
+  linkedDevices?: number;
+  warnings?: SessionWarning[];
+};
+
+export type SessionWarning = {
+  code: "devices_limit" | "age_checkpoint" | string;
+  level: "info" | "warn" | "error";
+  title: string;
+  detail: string;
 };

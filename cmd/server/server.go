@@ -19,6 +19,8 @@ type server struct {
 	staticDir string
 	sipGW     *SIPGateway
 	apiMux    *http.ServeMux // usado pelo MCP para despachar as ferramentas em processo
+	// apiHandler = apiMux + agendamento (sendAt); o MCP usa este (agenda também)
+	apiHandler http.Handler
 }
 
 // newServer monta o provedor de banco (Postgres, 1 banco por sessão no estilo

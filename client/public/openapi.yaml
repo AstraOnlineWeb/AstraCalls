@@ -16,6 +16,15 @@ info:
     > ⚠️ A API inicia/controla as chamadas (sinalização), mas o **áudio** exige um cliente
     > WebRTC (navegador) com captura de microfone — não é possível só com chamadas HTTP.
 
+    ## Agendar qualquer envio (`sendAt`)
+    Todo `POST /api/sessions/{sid}/messages/*` aceita **`sendAt`** (data ISO 8601, ex.:
+    `2026-12-10T09:00:00-03:00`, ou epoch em ms/s) ou **`delaySeconds`**. Com hora no
+    futuro, a API responde **202** `{"scheduled": true, "id", "sendAt", "status": "pending"}`
+    e envia na hora marcada, com a mesma validação do envio imediato (mídia por URL é
+    buscada na hora). Se a sessão estiver desconectada, tenta por até 1 h. O resultado
+    chega no webhook `scheduled` (`status: sent | failed`). Liste, reagende (`PATCH`) e
+    cancele em `/api/sessions/{sid}/schedule`.
+
     ## Chave de widget
     Além da chave-mestra, existe uma credencial restrita para o widget do Chatwoot, que só
     libera `/api/events`, `GET /api/chatwoot/resolve` e as rotas de chamada
@@ -178,6 +187,20 @@ components:
           description: "connecting = conectando; open = conectada; logged_out = deslogada; qr = aguardando leitura do QR; pairing_code = aguardando o código de pareamento; passkey_request = aguardando a asserção WebAuthn"
         paired: { type: boolean, example: true }
         recording: { type: boolean, example: false, description: "Gravação de chamadas ligada para esta conta" }
+        linkedDevices: { type: integer, example: 3, description: "Aparelhos conectados à conta além do celular (inclui o AstraCalls); -1 = ainda não lido. Acima de 4, o WhatsApp só toca LIGAÇÃO RECEBIDA no celular." }
+        warnings:
+          type: array
+          description: |
+            Avisos da conta para exibir ao usuário:
+            - `devices_limit` (warn com 4 aparelhos, error acima de 4: ligações recebidas não chegam à API)
+            - `age_checkpoint` (error: o WhatsApp pede confirmação de idade no celular; reconecta sozinho depois)
+          items:
+            type: object
+            properties:
+              code: { type: string, example: devices_limit }
+              level: { type: string, enum: [info, warn, error] }
+              title: { type: string }
+              detail: { type: string }
         sip_user: { type: string, description: "SIP modelo 1: usuário de registro (CREDENCIAL)" }
         sip_pass: { type: string, description: "SIP modelo 1: senha de registro (CREDENCIAL)" }
         sip_url: { type: string, description: "SIP modelo 1: URL/host de registro" }
@@ -405,6 +428,7 @@ components:
         status: { type: string, example: pending }
         lastError: { type: string }
         createdAt: { type: integer, format: int64, description: "epoch ms" }
+        route: { type: string, description: "rota repetida na hora (agendamento por sendAt em /messages/*)" }
   requestBodies:
     Participants:
       required: true
@@ -1685,7 +1709,7 @@ paths:
               properties:
                 url: { type: string, example: "https://meu-sistema/webhook/wacalls", description: "Vazio = remove o webhook (igual ao DELETE)" }
                 secret: { type: string, description: "Opcional. Assina cada entrega com HMAC-SHA256 no header X-Webhook-Signature: sha256=<hex>. Ausente = mantém o atual; \"\" = remove." }
-                events: { type: array, items: { type: string }, description: "Opcional. Só entrega estes tipos de evento (vazio = todos).", example: ["message", "receipt"] }
+                events: { type: array, items: { type: string }, description: "Opcional. Só entrega estes tipos de evento (vazio = todos). Novos em dez/2026: `scheduled` (resultado de envio agendado), `message_unavailable` (mensagem que o WhatsApp não entregou ao aparelho conectado, ex.: conversa restrita), `session_warning` (limite de aparelhos, confirmação de idade, recusa de conexão) e `session_health` (reconexão do vigia de sessão parada).", example: ["message", "receipt"] }
                 ignoreGroups: { type: boolean, description: "Opcional. true = não entrega NENHUM evento de grupo (mensagem, receipt, reação, group_participants… de chat @g.us). Ausente = mantém o atual.", example: true }
       responses:
         "200":
@@ -2158,6 +2182,89 @@ paths:
                 name: { type: string, example: "Qual horário?" }
                 options: { type: array, items: { type: string }, example: ["Manhã", "Tarde", "Noite"] }
                 multipleAnswers: { type: boolean, example: false, description: "true = permite marcar várias opções" }
+                allowAddOption: { type: boolean, example: false, description: "true = o contato pode sugerir uma opção nova" }
+      responses:
+        "200": { $ref: "#/components/responses/SendOK" }
+
+  /api/sessions/{sid}/messages/album:
+    post:
+      tags: [Mensagens]
+      summary: Envia um álbum (2 a 30 fotos/vídeos num bloco só)
+      description: |
+        Sobe todas as mídias, envia a mensagem de álbum e cada item associado a ela, como o
+        celular faz. Resposta **207** se algum item falhou (`failed` lista quais).
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, items]
+              properties:
+                to: { type: string, example: "5561999999999" }
+                items:
+                  type: array
+                  minItems: 2
+                  maxItems: 30
+                  items:
+                    type: object
+                    properties:
+                      url: { type: string, example: "https://exemplo.com/foto1.jpg" }
+                      base64: { type: string }
+                      caption: { type: string }
+                      type: { type: string, enum: [image, video], description: "opcional; padrão pelo mimetype/extensão" }
+                      mimetype: { type: string }
+      responses:
+        "200":
+          description: Enviado
+          content:
+            application/json:
+              schema: { type: object, properties: { id: { type: string }, to: { type: string }, timestamp: { type: integer }, itemIds: { type: array, items: { type: string } } } }
+        "207": { description: "Álbum enviado, mas algum item falhou (campo failed)" }
+
+  /api/sessions/{sid}/messages/request-phone:
+    post:
+      tags: [Mensagens]
+      summary: Pede ao contato que compartilhe o número de telefone
+      description: Útil quando o contato só aparece como LID (número escondido). Ele vê um botão para compartilhar o telefone.
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [to], properties: { to: { type: string, example: "5561999999999" } } }
+      responses:
+        "200": { $ref: "#/components/responses/SendOK" }
+
+  /api/sessions/{sid}/messages/request-location:
+    post:
+      tags: [Mensagens]
+      summary: Pede a localização do contato (botão "Enviar localização")
+      description: "`text` (opcional) é enviado antes, como mensagem comum: o pedido de localização não tem texto próprio."
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [to], properties: { to: { type: string, example: "5561999999999" }, text: { type: string, example: "Pode mandar sua localização para a entrega?" } } }
+      responses:
+        "200": { $ref: "#/components/responses/SendOK" }
+
+  /api/sessions/{sid}/messages/view-once-text:
+    post:
+      tags: [Mensagens]
+      summary: Envia texto de visualização única (some depois de lido)
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [to, text], properties: { to: { type: string, example: "5561999999999" }, text: { type: string, example: "Seu código: 4821" } } }
       responses:
         "200": { $ref: "#/components/responses/SendOK" }
 
@@ -5459,6 +5566,20 @@ paths:
           content:
             application/json:
               schema: { type: object, properties: { status: { type: string, example: canceled } } }
+        "404": { description: Não encontrado ou já processado }
+    patch:
+      tags: [Mensagens]
+      summary: Reagenda um envio pendente
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { sendAt: { type: string, example: "2026-12-10T09:00:00-03:00", description: "ISO 8601 ou epoch ms/s" }, delaySeconds: { type: integer } } }
+      responses:
+        "200": { description: Reagendado }
         "404": { description: Não encontrado ou já processado }
 
   # ─────────────────────────────────────────────────────────────────

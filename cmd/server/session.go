@@ -50,6 +50,10 @@ type Session struct {
 	waContainer *sqlstore.Container
 	waDB        *sql.DB
 
+	// avisos de saúde da sessão (aparelhos, idade, zumbi) — ver sessionhealth.go
+	health     *sessionHealth
+	healthOnce sync.Once
+
 	mu        sync.Mutex
 	auth      AuthSnapshot
 	webhooks  []WebhookTarget // webhooks da sessão (o "default" é o da rota antiga /webhook)
@@ -796,8 +800,16 @@ func (s *Session) maybeMarkRead(ctx context.Context, evt *events.Message) {
 
 func (s *Session) handleEvent(rawEvt any) {
 	ctx := context.Background()
+	switch rawEvt.(type) {
+	case *events.Disconnected, *events.KeepAliveTimeout, *events.KeepAliveRestored, *events.ConnectFailure, *events.LoggedOut, *events.StreamReplaced:
+	default:
+		s.markInbound() // algo chegou do servidor (vigia de sessão zumbi)
+	}
 	switch evt := rawEvt.(type) {
+	case *events.ConnectFailure:
+		s.handleConnectFailure(evt)
 	case *events.Connected:
+		s.onConnectedHealth()
 		if id := s.client.Store.ID; id != nil {
 			_ = s.mgr.store.setJID(s.mgr.appCtx, s.id, id.String())
 		}
@@ -890,6 +902,9 @@ func (s *Session) handleEvent(rawEvt any) {
 		// libera o conteúdo p/ dispositivos vinculados. Avisa o atendente/webhook.
 		if evt.IsUnavailable && evt.UnavailableType == events.UnavailableTypeViewOnce {
 			go s.handleUnavailableViewOnce(evt)
+		} else if evt.IsUnavailable {
+			// chat restrito / conteúdo não entregue ao aparelho conectado
+			go s.handleUnavailableOther(evt)
 		}
 	case *events.Receipt:
 		s.dispatchWebhook("receipt", map[string]any{
@@ -1118,6 +1133,7 @@ func (s *Session) info() SessionInfo {
 		SIPExtEnabled: extEnabled, SIPExtHost: extHost, SIPExtPort: extPort,
 		SIPExtUser: extUser, SIPExtPass: extPass, SIPExtDest: extDest, SIPExtProxy: extProxy,
 		SIPExtStatus: extStatus, SIPExtError: extErr, SIPExtInboundMode: inboundMode,
+		LinkedDevices: s.linkedDeviceCount(), Warnings: s.warnings(),
 	}
 }
 

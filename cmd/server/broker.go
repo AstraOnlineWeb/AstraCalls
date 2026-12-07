@@ -62,6 +62,10 @@ type SessionInfo struct {
 	SIPExtError   string `json:"sip_ext_error"`
 	// modo do INVITE entrante: originate | agent | auto.
 	SIPExtInboundMode string `json:"sip_ext_inbound_mode"`
+	// aparelhos conectados à conta além do celular (-1 = ainda não lido) e
+	// avisos de saúde (limite de aparelhos, confirmação de idade).
+	LinkedDevices int              `json:"linkedDevices"`
+	Warnings      []SessionWarning `json:"warnings,omitempty"`
 }
 
 type subscriber struct {

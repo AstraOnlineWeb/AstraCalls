@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Loader2, Power, QrCode, Mic, Copy, Check, Phone } from "lucide-react";
+import { Loader2, Power, QrCode, Mic, Copy, Check, Phone, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -84,6 +84,21 @@ export const SessionHeader = ({ session }: { session: SessionInfo }) => {
           <div className="flex items-center gap-1.5 text-sm">
             <Phone className="h-3.5 w-3.5 text-emerald-600" />
             <span className="font-medium text-foreground">{connectedPhone}</span>
+            {typeof session.linkedDevices === "number" && session.linkedDevices >= 0 && (
+              <span
+                className={`ml-2 inline-flex items-center gap-1 text-xs ${
+                  session.linkedDevices > 4
+                    ? "font-semibold text-red-600"
+                    : session.linkedDevices === 4
+                      ? "font-semibold text-amber-600"
+                      : "text-muted-foreground"
+                }`}
+                title="Aparelhos conectados à conta (além do celular). Acima de 4, as ligações recebidas só tocam no celular."
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                {session.linkedDevices}/4 aparelhos
+              </span>
+            )}
           </div>
         ) : lastPhone ? (
           <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Último número que esteve conectado">

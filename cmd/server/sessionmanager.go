@@ -15,13 +15,15 @@ import (
 )
 
 type SessionManager struct {
-	appCtx   context.Context
-	db       *dbProvider
-	broker   *Broker
-	store    *sessionStore
-	waLogger waLog.Logger
-	log      *slog.Logger
-	maxCalls int
+	appCtx context.Context
+	db     *dbProvider
+	broker *Broker
+	store  *sessionStore
+	// routeRunner repete um envio agendado no mux da API (schedule_any.go)
+	routeRunner func(ctx context.Context, row scheduledRow) (int, []byte)
+	waLogger    waLog.Logger
+	log         *slog.Logger
+	maxCalls    int
 
 	// sipInbound, se definido, é chamado quando o WhatsApp recebe uma chamada,
 	// para tocar num softphone/PBX SIP registrado (gateway SIP).
