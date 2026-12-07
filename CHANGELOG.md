@@ -2,13 +2,27 @@
 
 Todas as mudanças relevantes do AstraCalls.
 
-## v1.1.8 — 2026-12-02
+## v1.1.8 — 2026-12-07
 
-Foco em **loja e automação**: cadastro de produtos e coleções no catálogo, pedidos com
-cobrança, card de produto completo só com o ID, **MCP com toda a API** (164 ferramentas,
-grupos por `?toolsets=`, valores em `{amount, currency}`), webhooks no padrão **Standard
-Webhooks**, figurinha com som e, nas ligações, roster de atendentes, transferência
+Foco em **loja, automação e saúde da conta**: cadastro de produtos e coleções no catálogo,
+pedidos com cobrança, card de produto completo só com o ID, **MCP com toda a API** (164+
+ferramentas, grupos por `?toolsets=`, valores em `{amount, currency}`), webhooks no padrão
+**Standard Webhooks**, **agendamento em qualquer envio** (`sendAt`), novos tipos de
+mensagem, **gravação de vídeo das ligações**, avisos de **limite de aparelhos** e de
+**confirmação de idade** no painel e, nas ligações, roster de atendentes, transferência
 direcionada, consulta e fila.
+
+### 🩺 Saúde da conta (painel)
+
+- **Limite de aparelhos:** o painel mostra "N/4 aparelhos" e avisa com 4 (no limite) e acima
+  de 4 — nesse caso o WhatsApp só toca **ligação recebida no celular**, então ela não chega
+  ao AstraCalls. Também na API (`linkedDevices`, `warnings`) e no webhook `session_warning`.
+- **Confirmação de idade (416 `u13_checkpoint`):** quando o WhatsApp bloqueia a conexão até
+  o dono confirmar a idade, o painel explica o que fazer; a sessão **não é apagada** e
+  reconecta sozinha (nova tentativa a cada 10 min).
+- **Vigia de sessão parada ("zumbi"):** conectada mas sem receber nada por 60 min, reconecta
+  sozinha (nunca durante ligação; no máximo 1×/hora). `WACALLS_ZOMBIE_SILENCE_MIN` ajusta
+  (`off` desliga); webhook `session_health`.
 
 ### 🛍️ Catálogo e pedidos (conta Business)
 
@@ -56,6 +70,14 @@ direcionada, consulta e fila.
   com o título "🤖 Enviado pela API"; botões e listas viram um resumo legível.
 - As notas espelhadas (API e aparelho) entram no **último ticket** do contato, mesmo
   resolvido, sem abrir conversa nova nem reabrir o ticket.
+- **Chats restritos:** mensagem que o WhatsApp não entrega aos aparelhos conectados vira a
+  nota "📵 Mensagem disponível só no celular" (antes sumia em silêncio) e o evento
+  `message_unavailable` no webhook.
+
+### 🔒 Segurança
+
+- O ID da ligação (vindo de quem liga) é limpo antes de virar nome de arquivo da gravação
+  (impede gravar fora da pasta).
 
 ### 📞 Ligações (atendentes)
 
@@ -69,8 +91,39 @@ direcionada, consulta e fila.
 
 ### 💬 Mensagens
 
+- **Agendar qualquer envio:** todo `POST /messages/*` aceita `sendAt` (ISO 8601 ou epoch) ou
+  `delaySeconds`; responde `202` e envia na hora (mesma validação do envio imediato). Tenta
+  por até 1 h se a sessão estiver fora; resultado no webhook `scheduled`. Listar, reagendar
+  (`PATCH`) e cancelar em `/schedule`. Também no MCP (`sendAt` nas ferramentas de envio).
+- **Novos tipos:** álbum de fotos/vídeos (`/messages/album`), pedir o número do contato
+  (`/messages/request-phone`, útil com LID), pedir localização
+  (`/messages/request-location`), texto de visualização única (`/messages/view-once-text`) e
+  enquete em que o contato pode adicionar opção (`allowAddOption`).
+- **Contato compartilhado do iPhone/Google** (vCard agrupado `item1.TEL`) chegava sem
+  telefone; corrigido (usa também o `waid` quando o valor vem vazio).
+- **Grupo com erro 421** (modo de endereçamento telefone/LID desatualizado): rebusca o grupo
+  e reenvia uma vez, sozinho.
 - **Figurinha com som** (`POST /messages/sound-sticker`, só conversa individual); imagem
   estática vira WebP animado de 1 quadro. Experimental.
+- **Plataforma experimental para visualização única** (`WACALLS_UA_PLATFORM`,
+  desligada por padrão): relatos indicam que anunciar Android/iOS faz o WhatsApp entregar
+  view-once; há relatos de ban — use só em número descartável.
+
+### 🎥 Gravação de vídeo das ligações
+
+- `record_video` na config do Chatwoot (e interruptor no painel) grava também o vídeo das
+  ligações. Formato em `record_video_format`: `contact` (vídeo do contato + áudio, padrão),
+  `separate` (contato e atendente em arquivos separados) ou `side_by_side` (lado a lado,
+  recodifica). Entrega como nota no Chatwoot (link acima de 35 MB) e no webhook `recording`
+  (`videoUrl`, `videoBytes`, `videos`).
+- Controle no servidor: `WACALLS_RECORDING_VIDEO=allow|off|on` (`GET /api/config` →
+  `recordingVideo`). Todo ffmpeg da gravação roda com limite de memória e de tempo.
+
+### 📹 Vídeo no painel
+
+- Câmera ocupada ou que recusa 160x120 não derruba mais o vídeo da ligação (antes caía para
+  só áudio e a tela ficava preta); a câmera abre no modo padrão e a imagem é reduzida no
+  navegador.
 
 ### 🔧 CI
 
