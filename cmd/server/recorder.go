@@ -143,7 +143,27 @@ type recVideoTrack struct {
 	keySeen bool
 }
 
+// sanitizeRecordingFileID limpa o callID antes de virar nome de arquivo. O callID vem
+// da oferta do WhatsApp (controlado por quem liga): "../" ou "/" nele gravaria
+// fora da pasta de gravações. Fica só [A-Za-z0-9_-]; vazio vira "call".
+func sanitizeRecordingFileID(id string) string {
+	b := make([]byte, 0, len(id))
+	for i := 0; i < len(id) && len(b) < 128; i++ {
+		c := id[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' {
+			b = append(b, c)
+		} else {
+			b = append(b, '_')
+		}
+	}
+	if len(b) == 0 {
+		return "call"
+	}
+	return string(b)
+}
+
 func newCallRecorder(callID string, log *slog.Logger, start time.Time) *callRecorder {
+	callID = sanitizeRecordingFileID(callID)
 	r := &callRecorder{
 		callID:  callID,
 		start:   start,
