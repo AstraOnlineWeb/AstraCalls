@@ -202,6 +202,17 @@ func (s *Session) sendResolvingLID(ctx context.Context, jid types.JID, msg *waE2
 			}
 		}
 	}
+	if jid.Server == types.GroupServer && isStaleGroupAddressing(err) {
+		// 421 = STALE_GROUP_ADDRESSING_MODE: o grupo mudou de modo (telefone ↔
+		// LID) e o cache local está velho. Rebusca (atualiza modo e
+		// participantes) e tenta uma vez.
+		if s.allowGroupRefresh(jid, time.Now()) {
+			if _, gerr := s.client.GetGroupInfo(ctx, jid); gerr == nil {
+				s.log.Info("reenvio ao grupo após 421 (modo de endereçamento desatualizado)", "group", jid.String())
+				resp, err = s.client.SendMessage(ctx, jid, msg, extra...)
+			}
+		}
+	}
 	if err != nil && isLIDResolveErr(err) && jid.Server == types.DefaultUserServer {
 		if lid, pn, ok := s.resolveCanonical(ctx, jid); ok {
 			s.client.StoreLIDPNMapping(ctx, lid, pn)
@@ -214,6 +225,13 @@ func (s *Session) sendResolvingLID(ctx context.Context, jid types.JID, msg *waE2
 		}
 	}
 	return resp, err
+}
+
+// isStaleGroupAddressing reconhece o ack de erro 421 do servidor no envio a
+// grupo (modo de endereçamento PN/LID desatualizado).
+func isStaleGroupAddressing(err error) bool {
+	return err != nil && errors.Is(err, whatsmeow.ErrServerReturnedError) &&
+		strings.HasSuffix(err.Error(), " 421")
 }
 
 func (s *Session) sendAndMark(ctx context.Context, jid types.JID, msg *waE2E.Message) (string, error) {
