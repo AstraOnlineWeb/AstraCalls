@@ -16,7 +16,7 @@ permissions:
 jobs:
   server:
     name: server
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2
     env:
       CGO_ENABLED: "0"
     steps:
@@ -55,7 +55,7 @@ jobs:
 
   client:
     name: client
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2
     defaults:
       run:
         working-directory: client
