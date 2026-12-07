@@ -346,9 +346,12 @@ func (s *Session) handleUnavailableOther(evt *events.UndecryptableMessage) {
 		"timestamp":   evt.Info.Timestamp.UnixMilli(),
 		"type":        string(evt.UnavailableType),
 		"fromMe":      evt.Info.IsFromMe,
-		"reason":      "restricted_or_unavailable",
+		"restricted":  evt.UnavailableType == events.UnavailableTypeSenderDrop,
 	})
-	if evt.Info.IsFromMe {
+	// Nota no Chatwoot só para sender_drop (conversa restrita: o conteúdo nunca
+	// vem). Nos outros tipos o whatsmeow pede a mensagem ao celular e ela pode
+	// chegar logo depois; avisar "só no celular" seria falso.
+	if evt.Info.IsFromMe || evt.UnavailableType != events.UnavailableTypeSenderDrop {
 		return
 	}
 	cfg := s.getChatwoot()
