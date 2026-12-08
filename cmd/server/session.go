@@ -700,6 +700,14 @@ func (s *Session) onIncomingOffer(ctx context.Context, evt *events.CallOffer) {
 			"call_id", callID, "from", evt.From.String(), "group_jid", g)
 		return
 	}
+	// Oferta reenviada da fila offline depois de uma reconexão: a chamada já
+	// acabou (o terminate vem logo atrás). Não toca, como o WhatsApp Web
+	// (porte do meowcaller #68; o whatsmeow não expõe o "e", usamos o "t").
+	if offerTooOld(evt.Timestamp, time.Now()) {
+		s.log.Info("oferta antiga da fila offline ignorada", "call_id", callID,
+			"from", evt.From.String(), "age", time.Since(evt.Timestamp).Round(time.Second).String())
+		return
+	}
 	if max := s.mgr.maxCalls; max > 0 && s.activeCallCount() >= max {
 		s.rejectOffer(ctx, node, evt.From)
 		return
@@ -727,6 +735,14 @@ func (s *Session) onIncomingOffer(ctx context.Context, evt *events.CallOffer) {
 	}
 	cm.HandleCallOffer(ctx, node, evt.From, callerPn)
 	s.armRingTimeout(callID)
+}
+
+// staleOfferAge: oferta mais velha que isto veio da fila offline e não toca. O
+// WhatsApp Web usa 30 s de fila; 60 s dá folga para relógio levemente fora.
+const staleOfferAge = 60 * time.Second
+
+func offerTooOld(ts, now time.Time) bool {
+	return !ts.IsZero() && now.Sub(ts) > staleOfferAge
 }
 
 // armRingTimeout agenda a expiração da chamada tocando (ver ringTimeoutSecs). É
