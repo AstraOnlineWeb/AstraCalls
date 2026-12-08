@@ -641,6 +641,10 @@ func deliverContent(evt *events.Message, prefix string, private bool) cwJob {
 	if evt.Message.GetEventMessage() != nil && evt.Info.ID != "" {
 		text += "\n_EID: " + evt.Info.ID + "_"
 	}
+	// mídia num formato que não reconhecemos: avisa o atendente em vez de sumir
+	if strings.TrimSpace(text) == "" && unsupportedMedia(evt) {
+		text = unsupportedMediaNote
+	}
 	j := cwJob{Prefix: prefix, Private: private, Text: text, SourceID: evt.Info.ID}
 	if isEdit && editOrigID != "" {
 		// balão novo (source_id único) que aponta pro original via citação.

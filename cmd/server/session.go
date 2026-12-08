@@ -871,6 +871,22 @@ func (s *Session) handleEvent(rawEvt any) {
 		go s.handleReachoutTimelock(evt)
 		s.refreshMessageCappingSoon(2 * time.Second)
 	case *events.Message:
+		assoc := unwrapAssociatedChild(evt)
+		if s.log.Enabled(context.Background(), slog.LevelDebug) {
+			s.log.Debug("mensagem recebida", "id", evt.Info.ID, "chat", evt.Info.Chat.String(),
+				"mediatype", evt.Info.MediaType, "type", evt.Info.Type, "assoc", assoc.String(),
+				"fields", messageFields(evt.Message))
+		}
+		if unsupportedMedia(evt) {
+			s.log.Warn("mídia recebida em formato não reconhecido", "id", evt.Info.ID,
+				"chat", evt.Info.Chat.String(), "mediatype", evt.Info.MediaType,
+				"fields", messageFields(evt.Message), "raw_fields", messageFields(evt.RawMessage))
+		}
+		if isDualUploadCopy(assoc) {
+			// cópia HD/original de mídia já entregue: só registra (sem webhook/Chatwoot duplicado)
+			s.log.Info("cópia HD/original de mídia já recebida; ignorada", "id", evt.Info.ID, "assoc", assoc.String())
+			return
+		}
 		switch {
 		case isMetaAIEvent(evt):
 			s.handleMetaAIEvent(evt) // conversa com a Meta AI: fora do Chatwoot/webhook
