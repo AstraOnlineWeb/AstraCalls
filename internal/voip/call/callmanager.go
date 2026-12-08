@@ -95,6 +95,7 @@ func NewCallManager(sock core.VoipSocket, log *slog.Logger) *CallManager {
 	relay := transport.NewSctpRelayManager(log)
 	relay.SetOnConnected(func(ip string, port int) { m.onRelayConnected() })
 	relay.SetOnReceive(func(data []byte) { m.onRelayData(data) })
+	relay.SetOnLost(func() { m.onRelayLost() })
 	m.relay = relay
 	m.video = callvideo.New(log, relay)
 	m.video.OnFrame = func(au []byte) {

@@ -22,6 +22,7 @@ func (fakeRelay) SetStreamSsrcs([]uint32, []uint32)                         {}
 func (fakeRelay) SetGroupAllocate(func(string, int, []byte, []byte) []byte) {}
 func (fakeRelay) SetOnConnected(func(string, int))                          {}
 func (fakeRelay) SetOnReceive(func([]byte))                                 {}
+func (fakeRelay) SetOnLost(func())                                          {}
 func (fakeRelay) ResendSubscriptions()                                      {}
 func (fakeRelay) ConfigureRelays([]transport.RelayConfig)                   {}
 func (fakeRelay) Broadcast([]byte)                                          {}

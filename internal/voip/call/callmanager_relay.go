@@ -1,6 +1,7 @@
 package call
 
 import (
+	"context"
 	"math"
 	"sync/atomic"
 
@@ -15,6 +16,7 @@ type RelayTransport interface {
 	SetGroupAllocate(fn func(ip string, port int, rawToken, key []byte) []byte)
 	SetOnConnected(fn func(ip string, port int))
 	SetOnReceive(fn func(data []byte))
+	SetOnLost(fn func())
 	ResendSubscriptions()
 	ConfigureRelays(relays []transport.RelayConfig)
 	Broadcast(data []byte)
@@ -37,6 +39,27 @@ func (m *CallManager) onRelayConnected() {
 		}
 	}
 	m.mu.Unlock()
+}
+
+// onRelayLost roda quando o último link do relay cai com a mídia já de pé. Não
+// há reconexão de relay, então a chamada acabou: encerra com <terminate> para o
+// outro lado desligar também, em vez de ficar em "Reconectando" até o timeout
+// dele (porte do JotaDev66/WaCalls#70).
+func (m *CallManager) onRelayLost() {
+	m.mu.Lock()
+	call := m.currentCall
+	live := call != nil && (call.StateData.State == core.CallStateActive || call.StateData.State == core.CallStateOnHold)
+	m.mu.Unlock()
+	if !live {
+		return
+	}
+	m.log.Warn("mídia do relay perdida, encerrando a chamada", "call_id", call.CallID)
+	// fora da goroutine de callback do pion: EndCall fecha as conexões restantes
+	go func() {
+		if m.CurrentCall() == call {
+			_ = m.EndCall(context.Background(), core.EndCallReasonFailed)
+		}
+	}()
 }
 
 func buildRelayConfigs(endpoints []core.RelayEndpoint) []transport.RelayConfig {
