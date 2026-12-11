@@ -81,8 +81,13 @@ func buildRelayConfigs(endpoints []core.RelayEndpoint) []transport.RelayConfig {
 		if name == "" {
 			name = ep.IP
 		}
+		// porta anunciada no te2 (relé FNA da operadora usa 3480); 3478 de reserva.
+		port := ep.Port
+		if port == 0 {
+			port = 3478
+		}
 		relays = append(relays, transport.RelayConfig{
-			IP: ep.IP, Port: 3478, Token: ep.Token, AuthToken: ep.AuthToken,
+			IP: ep.IP, Port: port, Token: ep.Token, AuthToken: ep.AuthToken,
 			RawAuthToken: ep.RawAuthToken, RawToken: ep.RawToken, Key: ep.Key,
 			RelayID: ep.RelayID, Name: name, AuthTokenID: ep.AuthTokenID,
 		})

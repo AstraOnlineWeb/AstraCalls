@@ -927,7 +927,15 @@
         try { msg = JSON.parse(ev.data); } catch (e) { return; }
         handleEvent(msg);
       };
-      globalES.onerror = function () {}; // EventSource reconecta sozinho
+      var es = globalES;
+      // o EventSource só reconecta sozinho em queda de rede; com resposta HTTP de
+      // erro (502 no restart do servidor) ele fecha de vez (readyState 2). Reabre.
+      es.onerror = function () {
+        if (es.readyState !== 2) return;
+        setTimeout(function () {
+          if (globalES === es && esAccount === acc) openEvents(acc, inboxes);
+        }, 5000);
+      };
     } catch (e) {}
   }
 

@@ -100,6 +100,22 @@ func (m *CallManager) HandleCallOffer(ctx context.Context, node *waBinary.Node, 
 func (m *CallManager) HandleCallAccept(ctx context.Context, node *waBinary.Node, peerJid types.JID) {
 	m.mu.Lock()
 	call := m.currentCall
+	// Chamada RECEBIDA ainda tocando aqui: quem liga nunca manda <accept>, então
+	// este accept é de outro aparelho da PRÓPRIA conta (ex.: atendeu no celular).
+	// Encerra localmente (sem stanza: a chamada segue viva no celular).
+	if call != nil && call.Direction == core.CallDirectionIncoming && call.CanAccept() {
+		m.log.Info("incoming call accepted on another device of this account",
+			"call_id", call.CallID, "by", peerJid.String())
+		_ = call.ApplyTransition(Transition{Type: TransitionTerminated, Reason: core.EndCallReasonAcceptedElsewhere})
+		ended := call
+		m.emitState()
+		m.mu.Unlock()
+		if m.OnEnded != nil {
+			m.OnEnded(ended)
+		}
+		m.cleanupMedia()
+		return
+	}
 	// First accept wins: um accept posterior de OUTRO device (sibling) não pode
 	// trocar acceptedByJid nem rekey o SRTP com a mídia já estabelecida. Um retry
 	// do MESMO device passa: o primeiro accept pode ter trazido uma call key que

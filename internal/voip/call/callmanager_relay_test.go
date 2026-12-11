@@ -42,3 +42,21 @@ func TestBuildRelayConfigsEmpty(t *testing.T) {
 		t.Errorf("expected nil for no endpoints, got %+v", got)
 	}
 }
+
+// #60: relé FNA da operadora vem com porta 3480 no te2; não pode virar 3478.
+func TestBuildRelayConfigsKeepsAnnouncedPort(t *testing.T) {
+	got := buildRelayConfigs([]core.RelayEndpoint{
+		{IP: "10.0.0.1", Port: 3480, Key: "fna", RawToken: []byte{1}, RelayName: "fna"},
+		{IP: "10.0.0.2", Port: 3478, Key: "meta", RawToken: []byte{2}, RelayName: "meta"},
+		{IP: "10.0.0.3", Key: "noport", RawToken: []byte{3}, RelayName: "noport"},
+	})
+	want := map[string]int{"fna": 3480, "meta": 3478, "noport": 3478}
+	if len(got) != 3 {
+		t.Fatalf("esperava 3 relays, veio %d", len(got))
+	}
+	for _, r := range got {
+		if r.Port != want[r.Name] {
+			t.Errorf("%s: porta %d, esperava %d", r.Name, r.Port, want[r.Name])
+		}
+	}
+}

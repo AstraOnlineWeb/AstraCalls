@@ -38,6 +38,8 @@ const (
 	EndCallReasonUncallable   EndCallReason = "uncallable"
 	EndCallReasonDoNotDisturb EndCallReason = "do_not_disturb"
 	EndCallReasonUnknown      EndCallReason = "unknown"
+	// atendida em outro aparelho da própria conta (ex.: o celular)
+	EndCallReasonAcceptedElsewhere EndCallReason = "accepted_elsewhere"
 )
 
 const (

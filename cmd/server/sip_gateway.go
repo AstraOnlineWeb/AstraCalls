@@ -482,8 +482,26 @@ func (gw *SIPGateway) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 		}
 	}()
 
-	// Send 200 OK only when WhatsApp call is connected (Active)
+	// CANCEL do PBX durante o toque: o sipgo responde o CANCEL dentro da própria
+	// transação (não chega ao handleCancel), então escutamos aqui e derrubamos a
+	// chamada no WhatsApp na hora, em vez de deixar o celular tocando (#59).
 	var answered atomic.Bool
+	onCancel := func() {
+		if answered.Load() {
+			return
+		}
+		gw.log.Info("SIP CANCEL durante o toque: encerrando no WhatsApp", "sip_call_id", sipCallID, "wa_call_id", callID)
+		gw.mu.Lock()
+		delete(gw.activeCalls, sipCallID)
+		gw.mu.Unlock()
+		sess.terminateCallByID(callID)
+		settle()
+	}
+	if !tx.OnCancel(func(*sip.Request) { go onCancel() }) {
+		go onCancel() // a transação já tinha terminado (CANCEL chegou antes)
+	}
+
+	// Send 200 OK only when WhatsApp call is connected (Active)
 	rtpBridge.OnActive = func() {
 		answered.Store(true)
 		gw.log.Info("SIP INVITE: Call connected on WhatsApp, sending 200 OK", "sip_call_id", sipCallID, "wa_call_id", callID)
