@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"time"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
@@ -95,16 +96,22 @@ func (s *Session) recordOutgoing(chat types.JID, msgID string, ts int64, msg *wa
 	s.markSelfSent(msgID, selfSentAPI)
 	// o WhatsApp não ecoa o que este aparelho envia: o mirror_api espelha aqui
 	go s.chatwootMirrorAPI(chat, msgID, ts, msg)
-	if s.mgr.store == nil {
-		return
-	}
 	typ := messageType(msg)
 	if typ == "unknown" {
 		return
 	}
 	sender := chat
-	if id := s.client.Store.ID; id != nil {
-		sender = id.ToNonAD()
+	if s.client != nil && s.client.Store != nil && s.client.Store.ID != nil {
+		sender = s.client.Store.ID.ToNonAD()
+	}
+	// webhook "message" também para o que sai pela API (fromMe, source "api"):
+	// o WhatsApp não ecoa o envio deste aparelho, então sem isto a integração só
+	// via os receipts de um id nunca anunciado (#47).
+	if len(s.getWebhooks()) > 0 {
+		s.dispatchWebhook("message", s.apiSentPayload(chat, sender, msgID, ts, msg))
+	}
+	if s.mgr.store == nil {
+		return
 	}
 	m := storedMessage{
 		ChatJID:   chat.String(),
@@ -337,4 +344,20 @@ func (s *sessionStore) listChats(ctx context.Context, sessionID string, limit, o
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// apiSentPayload monta o payload do webhook "message" de um envio pela API, no
+// mesmo formato do evento recebido, marcado com source "api".
+func (s *Session) apiSentPayload(chat, sender types.JID, msgID string, ts int64, msg *waE2E.Message) map[string]any {
+	evt := &events.Message{
+		Info: types.MessageInfo{
+			MessageSource: types.MessageSource{Chat: chat, Sender: sender, IsFromMe: true, IsGroup: chat.Server == types.GroupServer},
+			ID:            msgID,
+			Timestamp:     time.UnixMilli(ts),
+		},
+		Message: msg,
+	}
+	out := s.messagePayload(evt)
+	out["source"] = "api"
+	return out
 }

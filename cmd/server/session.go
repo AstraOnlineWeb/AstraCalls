@@ -402,6 +402,7 @@ func newSession(mgr *SessionManager, id, name string, client *whatsmeow.Client) 
 	client.AddEventHandler(s.handleEvent)
 	go s.runPresenceKeepalive()
 	go s.runCappingRefresh()
+	go s.runChannelSync()
 	return s
 }
 

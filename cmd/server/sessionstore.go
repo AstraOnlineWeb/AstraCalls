@@ -149,6 +149,19 @@ func newSessionStore(ctx context.Context, db *sql.DB) (*sessionStore, error) {
 		return nil, err
 	}
 
+	// Canais (newsletters) sincronizados com o Chatwoot por busca periódica (ver
+	// channelsync.go). last_server_id é o último post já entregue; 0 = ainda não
+	// sincronizou (a primeira rodada só traz os N posts mais recentes).
+	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS channel_sync (
+		session_id     TEXT NOT NULL,
+		channel_jid    TEXT NOT NULL,
+		last_server_id BIGINT NOT NULL DEFAULT 0,
+		updated_at     BIGINT NOT NULL,
+		PRIMARY KEY (session_id, channel_jid)
+	)`); err != nil {
+		return nil, err
+	}
+
 	return &sessionStore{db: db}, nil
 }
 

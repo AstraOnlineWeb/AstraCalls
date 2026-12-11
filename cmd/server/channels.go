@@ -137,12 +137,28 @@ func (s *server) handleChannelMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, map[string]any{
-			"serverId":  m.MessageServerID,
-			"timestamp": m.Timestamp.UnixMilli(),
-			"views":     m.ViewsCount,
-			"type":      m.Type,
-		})
+		out = append(out, channelMessageJSON(m))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// channelMessageJSON devolve os metadados do post e, quando o WhatsApp manda o
+// corpo (sempre na busca por GetNewsletterMessages), o texto/legenda e o tipo de
+// mídia. Antes só saíam os metadados e o conteúdo do post se perdia aqui.
+func channelMessageJSON(m *types.NewsletterMessage) map[string]any {
+	out := map[string]any{
+		"serverId":  m.MessageServerID,
+		"id":        m.MessageID,
+		"timestamp": m.Timestamp.UnixMilli(),
+		"views":     m.ViewsCount,
+		"type":      m.Type,
+	}
+	if m.Message != nil {
+		out["text"] = messageText(m.Message)
+		if downloadableOf(m.Message) != nil {
+			fname, mime := mediaMeta(m.Message)
+			out["media"] = map[string]any{"filename": fname, "mimetype": mime}
+		}
+	}
+	return out
 }

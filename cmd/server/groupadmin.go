@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"go.mau.fi/whatsmeow"
@@ -16,7 +17,8 @@ func (s *server) handleGroupRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	reqs, err := sess.client.GetGroupRequestParticipants(r.Context(), gid)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		code, body := groupAdminError(err)
+		writeJSON(w, code, body)
 		return
 	}
 	out := make([]map[string]any, 0, len(reqs))
@@ -52,7 +54,8 @@ func (s *server) handleGroupRequestChange(action whatsmeow.ParticipantRequestCha
 		sess.canonicalParticipants(r.Context(), parts)
 		res, err := sess.client.UpdateGroupRequestParticipants(r.Context(), gid, parts, action)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			code, body := groupAdminError(err)
+			writeJSON(w, code, body)
 			return
 		}
 		out := make([]map[string]any, 0, len(res))
@@ -75,7 +78,8 @@ func (s *server) handleGroupApprovalMode(w http.ResponseWriter, r *http.Request)
 	}
 	_ = json.NewDecoder(r.Body).Decode(&b)
 	if err := sess.client.SetGroupJoinApprovalMode(r.Context(), gid, b.Enabled); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		code, body := groupAdminError(err)
+		writeJSON(w, code, body)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": b.Enabled})
@@ -96,8 +100,19 @@ func (s *server) handleGroupAddMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := sess.client.SetGroupMemberAddMode(r.Context(), gid, types.GroupMemberAddMode(b.Mode)); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		code, body := groupAdminError(err)
+		writeJSON(w, code, body)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "mode": b.Mode})
+}
+
+// groupAdminError traduz o erro do WhatsApp numa operação de admin de grupo: 403
+// quando a sessão não é administradora (o WhatsApp responde forbidden/
+// not-authorized), em vez de 500 de erro interno (#58).
+func groupAdminError(err error) (int, map[string]string) {
+	if errors.Is(err, whatsmeow.ErrIQForbidden) || errors.Is(err, whatsmeow.ErrIQNotAuthorized) {
+		return http.StatusForbidden, map[string]string{"error": "a sessão não é administradora deste grupo", "code": "not_group_admin"}
+	}
+	return http.StatusInternalServerError, map[string]string{"error": err.Error()}
 }

@@ -459,6 +459,8 @@ func widgetAllowed(r *http.Request) bool {
 	switch {
 	case p == "/api/events": // SSE de chamadas
 		return true
+	case r.Method == http.MethodGet && p == "/api/config": // transporte padrão, limites (sem segredos)
+		return true
 	case r.Method == http.MethodPost && p == "/api/calls/register": // nome do atendente (roster)
 		return true
 	case r.Method == http.MethodGet && p == "/api/chatwoot/resolve": // nome/telefone do contato

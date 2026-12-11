@@ -75,6 +75,9 @@ func TestShouldRelayWebhook(t *testing.T) {
 		{"nota privada", base(map[string]any{"private": true}), false},
 		{"histórico importado (source_id)", base(map[string]any{"source_id": "3EB0ABC"}), false},
 		{"echo do aparelho (source_id)", base(map[string]any{"source_id": "XYZ"}), false},
+		{"saudação/fora do horário (template)", base(map[string]any{"message_type": "template"}), true},
+		{"template privado não sai", base(map[string]any{"message_type": "template", "private": true}), false},
+		{"activity não sai", base(map[string]any{"message_type": "activity"}), false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

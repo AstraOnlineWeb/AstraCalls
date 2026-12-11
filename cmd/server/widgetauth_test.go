@@ -10,6 +10,7 @@ import (
 func TestWidgetAllowedScope(t *testing.T) {
 	allowed := []struct{ method, path string }{
 		{"GET", "/api/events"},
+		{"GET", "/api/config"}, // #51: transporte padrão do widget
 		{"GET", "/api/chatwoot/resolve"},
 		{"POST", "/api/sessions/abc/calls"},
 		{"POST", "/api/sessions/abc/calls/xyz/webrtc"},
@@ -33,6 +34,7 @@ func TestWidgetAllowedScope(t *testing.T) {
 		{"PUT", "/api/sessions/abc/recording"},     // configurar gravação
 		{"GET", "/api/chatwoot/config"},            // config do chatwoot
 		{"POST", "/api/chatwoot/resolve"},          // resolve só por GET
+		{"PUT", "/api/config"},                     // config só leitura
 	}
 	for _, c := range denied {
 		r := httptest.NewRequest(c.method, c.path, nil)

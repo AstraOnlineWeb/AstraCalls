@@ -128,7 +128,7 @@ func (c ChatwootConfig) req(method, path string, body any) (map[string]any, int,
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("api_access_token", c.AccountToken)
+	req.Header.Set("api-access-token", c.AccountToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := cwHTTP.Do(req)
 	if err != nil {
@@ -1073,7 +1073,7 @@ func (c ChatwootConfig) postAttachment(convID int, content, filename, mime strin
 	if err != nil {
 		return err
 	}
-	req.Header.Set("api_access_token", c.AccountToken)
+	req.Header.Set("api-access-token", c.AccountToken)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	resp, err := cwHTTP.Do(req)
 	if err != nil {
@@ -1094,7 +1094,12 @@ func (c ChatwootConfig) postAttachment(convID int, content, filename, mime strin
 // entrada, notas privadas, e — crucial — mensagens com source_id, que já existem
 // no WhatsApp (echo do aparelho ou histórico importado) e duplicariam se reenviadas.
 func shouldRelayWebhook(body map[string]any) bool {
-	if asStr(body["event"]) != "message_created" || asStr(body["message_type"]) != "outgoing" {
+	if asStr(body["event"]) != "message_created" {
+		return false
+	}
+	// "template" = mensagens automáticas do Chatwoot (saudação, fora do horário):
+	// também vão ao contato, como no canal oficial (#23).
+	if mt := asStr(body["message_type"]); mt != "outgoing" && mt != "template" {
 		return false
 	}
 	if b, ok := body["private"].(bool); ok && b {
@@ -1677,6 +1682,9 @@ func (s *server) handleChatwootOpenChannel(w http.ResponseWriter, r *http.Reques
 		name = ni.ThreadMeta.Name.Text
 	}
 	s.openChatwootConversation(w, cfg, chatID, "📢 "+name, "")
+	// Canal aberto no Chatwoot passa a ser sincronizado: posts de canal que a
+	// conta só SEGUE não chegam como evento (ver channelsync.go).
+	sess.enableChannelSync(jid)
 }
 
 // openChatwootConversation garante contato + conversa e devolve os ids.
