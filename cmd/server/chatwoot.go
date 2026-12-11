@@ -696,9 +696,14 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	// origem de anúncio (CTWA): nota privada avisando de qual campanha o contato
 	// veio. Best-effort e dedup por source_id derivado (não repete na reentrega);
 	// nunca aborta a entrega da mensagem em si.
+	// Só posta quando a origem muda para o contato (ou num ticket novo): o
+	// WhatsApp repete o contextInfo de origem em toda mensagem da conversa.
 	if note := formatReferralNote(j.Referral); note != "" {
-		if perr := cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil); perr != nil {
-			s.log.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
+		if ok, release := referralNotes.claim(s.id, j.ChatID, convID, referralKey(j.Referral)); ok {
+			if perr := cfg.postText(convID, note, cwPrivate, j.SourceID+":ref", "", 0, nil); perr != nil {
+				release()
+				s.log.Debug("chatwoot: nota de referral falhou", "err", perr, "source", j.SourceID)
+			}
 		}
 	}
 	// mídia: re-baixa do WhatsApp e sobe como anexo. Se o download falhar (mídia
