@@ -31,6 +31,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/sessions/{sid}/restriction-status", s.handleRestrictionStatus)
 	mux.HandleFunc("GET /api/sessions/{sid}/capping", s.handleMessageCapping)
 	mux.HandleFunc("DELETE /api/sessions/{sid}", s.handleSessionDelete)
+	mux.HandleFunc("PUT /api/sessions/{sid}/name", s.handleSessionRename)
 	mux.HandleFunc("POST /api/sessions/{sid}/logout", s.handleSessionLogout)
 	mux.HandleFunc("POST /api/sessions/{sid}/pair", s.handleSessionPair)
 	mux.HandleFunc("POST /api/sessions/{sid}/pair-code", s.handleSessionPairCode)
@@ -324,6 +325,7 @@ func (s *server) routes() http.Handler {
 		handler = withAuth(handler, key, os.Getenv("WACALLS_WIDGET_KEY"), func(sid string) (int, int) {
 			return s.sessions.accountIDForSession(sid), s.sessions.inboxIDForSession(sid)
 		})
+		handler = s.withSessionKey(s.apiHandler, handler) // chave de sessão: só a própria (#25)
 	}
 	return withCORS(handler)
 }
@@ -561,13 +563,17 @@ func (s *server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	// no Chatwoot por o widget não estar conectado ou estar em outra conta.
 	host := ""
 	if acc != 0 {
-		host = s.sessions.chatwootScopeHost(r.Header.Get("Origin"))
+		host = sseHost(r, s.sessions.chatwootScopeHost)
 	}
 	var inboxes map[int]bool
 	if acc != 0 {
 		inboxes = eventInboxes(r) // filtro por caixa só vale para widget de conta
 	}
 	s.log.Info("sse connect", "clientId", cid, "accountId", acc, "origin", r.Header.Get("Origin"), "cwHost", host, "inboxes", len(inboxes))
+	if only := onlySessionOf(r); only != "" {
+		s.broker.serveSSEOnly(w, r, cid, only) // chave de sessão: só eventos dela
+		return
+	}
 	s.broker.serveSSE(w, r, cid, acc, host, inboxes)
 	s.log.Info("sse disconnect", "clientId", cid, "accountId", acc)
 }
@@ -597,7 +603,17 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) handleSessionList(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": s.sessions.infos()})
+	infos := s.sessions.infos()
+	if only := onlySessionOf(r); only != "" { // chave de sessão: só a própria
+		mine := infos[:0:0]
+		for _, si := range infos {
+			if si.ID == only {
+				mine = append(mine, si)
+			}
+		}
+		infos = mine
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": infos})
 }
 
 func (s *server) handleSessionCalls(w http.ResponseWriter, r *http.Request) {
@@ -626,6 +642,38 @@ func (s *server) handleSessionCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"id": id})
+}
+
+// handleSessionRename troca o nome (rótulo) da sessão. Body: {"name":"Navalha"}.
+func (s *server) handleSessionRename(w http.ResponseWriter, r *http.Request) {
+	sess := s.sessionByID(w, r.PathValue("sid"))
+	if sess == nil {
+		return
+	}
+	var b struct {
+		Name string `json:"name"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&b)
+	name := strings.TrimSpace(b.Name)
+	if name == "" || len([]rune(name)) > 60 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name obrigatório (até 60 caracteres)"})
+		return
+	}
+	if sess.mgr.store == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "renomear exige banco"})
+		return
+	}
+	if err := sess.mgr.store.setName(r.Context(), sess.id, name); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	sess.mgr.mu.Lock()
+	sess.mu.Lock()
+	sess.name = name
+	sess.mu.Unlock()
+	sess.mgr.mu.Unlock()
+	sess.mgr.broker.emitSessionList(sess.mgr.infos())
+	writeJSON(w, http.StatusOK, map[string]string{"id": sess.id, "name": name})
 }
 
 func (s *server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
@@ -1139,4 +1187,15 @@ func normalizePhone(p string) string {
 		}
 	}
 	return b.String()
+}
+
+// sseHost descobre o host do Chatwoot de quem assina o SSE. O listener do
+// Chatwoot roda no servidor e não manda Origin, então informa a própria URL em
+// ?chatwootUrl=; o navegador é identificado pelo Origin. scopeHost só aceita
+// host de Chatwoot configurado em alguma sessão (PR #43, de dffrancisco).
+func sseHost(r *http.Request, scopeHost func(string) string) string {
+	if h := scopeHost(r.URL.Query().Get("chatwootUrl")); h != "" {
+		return h
+	}
+	return scopeHost(r.Header.Get("Origin"))
 }

@@ -81,7 +81,10 @@ type subscriber struct {
 	// atende (nil = todas as caixas da conta): agente da caixa A não toca com
 	// chamada da caixa B da mesma empresa.
 	inboxes map[int]bool
-	ch      chan []byte
+	// onlySession prende o assinante a UMA sessão (painel com chave de sessão,
+	// #25): recebe só os eventos dela, nunca os de outras sessões.
+	onlySession string
+	ch          chan []byte
 	// label: nome do atendente informado pelo cliente (?label= no SSE ou
 	// POST /api/calls/register) — usado no roster /calls/agents e no
 	// "transferida por" da oferta de transferência.
@@ -91,6 +94,9 @@ type subscriber struct {
 
 // wants diz se o assinante deve receber um evento da sessão com esse escopo.
 func (s *subscriber) wants(sc sessionScope) bool {
+	if s.onlySession != "" {
+		return sc.sid == s.onlySession
+	}
 	if s.accountID == 0 {
 		return true // painel admin
 	}
@@ -105,6 +111,7 @@ func (s *subscriber) wants(sc sessionScope) bool {
 
 // sessionScope é a conta/host/caixa do Chatwoot ligada a uma sessão.
 type sessionScope struct {
+	sid   string
 	acct  int
 	host  string
 	inbox int
@@ -128,6 +135,7 @@ type Broker struct {
 }
 
 func (b *Broker) scopeOf(sessionID string) (sc sessionScope) {
+	sc.sid = sessionID
 	if b.AccountForSession != nil {
 		sc.acct = b.AccountForSession(sessionID)
 	}
@@ -337,7 +345,7 @@ func (b *Broker) sessionScopes(sessions []SessionInfo) map[string]sessionScope {
 }
 
 func sessionListFor(s *subscriber, sessions []SessionInfo, scopes map[string]sessionScope) map[string]any {
-	if s.accountID == 0 {
+	if s.accountID == 0 && s.onlySession == "" {
 		return map[string]any{"type": "session-list", "sessions": sessions}
 	}
 	out := make([]SessionInfo, 0, len(sessions))
@@ -469,7 +477,7 @@ func (b *Broker) broadcastCallList() {
 	b.mu.RLock()
 	for s := range b.subs {
 		mine := list
-		if s.accountID != 0 {
+		if s.accountID != 0 || s.onlySession != "" {
 			mine = make([]CallRecord, 0, len(list))
 			for _, c := range list {
 				if s.wants(scopes[c.SessionID]) {
@@ -583,6 +591,15 @@ func (b *Broker) historyRows(sessionID string, limit int) []CallRecord {
 }
 
 func (b *Broker) serveSSE(w http.ResponseWriter, r *http.Request, clientID string, accountID int, cwHost string, inboxes map[int]bool) {
+	b.serveSSEScoped(w, r, clientID, accountID, cwHost, inboxes, "")
+}
+
+// serveSSEOnly: SSE de um painel preso a uma sessão (chave de sessão, #25).
+func (b *Broker) serveSSEOnly(w http.ResponseWriter, r *http.Request, clientID, sessionID string) {
+	b.serveSSEScoped(w, r, clientID, 0, "", nil, sessionID)
+}
+
+func (b *Broker) serveSSEScoped(w http.ResponseWriter, r *http.Request, clientID string, accountID int, cwHost string, inboxes map[int]bool, onlySession string) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
@@ -593,8 +610,11 @@ func (b *Broker) serveSSE(w http.ResponseWriter, r *http.Request, clientID strin
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 
-	sub := b.subscribeInboxes(clientID, accountID, cwHost, inboxes)
+	// o filtro de sessão entra ANTES de o assinante ficar visível aos broadcasts
+	sub := &subscriber{clientID: clientID, accountID: accountID, cwHost: cwHost, inboxes: inboxes,
+		onlySession: onlySession, ch: make(chan []byte, 32)}
 	b.mu.Lock()
+	b.subs[sub] = struct{}{}
 	sub.label = strings.TrimSpace(r.URL.Query().Get("label"))
 	if sub.label == "" {
 		sub.label = b.labelOfLocked(clientID)

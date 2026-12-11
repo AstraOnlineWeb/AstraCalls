@@ -285,9 +285,13 @@ npm run dev      # Vite na :5173, faz proxy de /api → http://localhost:8080
 | `WACALLS_WIDGET_SIGNING_SECRET` | — | Segredo de assinatura dos tokens de widget |
 | `WACALLS_SIP_ADDR` | `0.0.0.0:5060` | Endereço do servidor SIP (UDP + TCP) |
 | `WACALLS_SIP_ADVERTISE_PORT` | `5060` | Porta SIP anunciada no `Contact` (registro em PBX externo) |
+| `WACALLS_SIP_ALLOWED_IPS` | — | IPs/CIDRs (vírgula) que podem falar com o gateway SIP; fora da lista o pacote é descartado sem resposta. Os PBX do modelo 2 entram sozinhos. Vazio = qualquer origem |
 | `WACALLS_RTP_PORT_MIN` / `_MAX` | `40000` / `40049` | Faixa fixa de portas RTP do SIP (publique em `mode=host`) |
 | `WACALLS_SIP_DEBUG` | off | Logs detalhados de mídia SIP/grupo (**só para diagnóstico** — gera muito log) |
 | `WACALLS_GROUP_CALLS` | off | `1` liga a chamada em grupo (experimental) |
+| `WACALLS_LINK_PREVIEW` | on | Prévia (título, descrição e miniatura do Open Graph) no texto com link que sai do Chatwoot; a busca usa a guarda anti-SSRF e prazo de 3 s. `0` desliga |
+| `WACALLS_CHANNEL_SYNC_MINUTES` | `10` | Intervalo da busca de posts dos canais seguidos abertos no Chatwoot (`0` desliga) |
+| `WACALLS_CHANNEL_SYNC_BACKFILL` | `5` | Quantos posts recentes entram ao abrir um canal no Chatwoot |
 
 > **Gravação de chamada (opt-in por sessão).** Ligue em `PUT /api/sessions/{sid}/recording {"enabled":true}`
 > (ou pelo toggle "Gravar" no painel). O áudio dos dois lados é mixado num MP3 mono 16 kHz

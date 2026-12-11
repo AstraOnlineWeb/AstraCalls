@@ -937,6 +937,36 @@ paths:
         "204": { description: Desconectada }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/sessions/{sid}/name:
+    put:
+      tags: [Sessões]
+      summary: Renomeia a conta (rótulo do painel)
+      description: Troca só o nome exibido no painel/API; não altera o perfil do WhatsApp.
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 60, example: "Loja Centro" }
+      responses:
+        "200": { description: "Renomeada ({id, name})" }
+        "400": { description: name vazio ou acima de 60 caracteres }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/sessions/{sid}/calls/clients:
+    get:
+      tags: [Chamadas]
+      summary: Painéis/atendentes conectados recebendo chamadas da conta
+      parameters:
+        - { $ref: "#/components/parameters/Sid" }
+      responses:
+        "200": { description: Lista de clientes conectados }
+
   /api/sessions/{sid}/calls/group:
     post:
       tags: [Chamadas]

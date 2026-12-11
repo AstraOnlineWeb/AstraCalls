@@ -4,23 +4,33 @@ import { apiUrl, getApiKey } from "@/lib/auth";
 import type { SessionInfo } from "@/types/session";
 
 export const listSessions = () =>
-  apiGet<{ sessions: SessionInfo[] }>("/api/sessions").then((r) => r.sessions ?? []);
+  apiGet<{ sessions: SessionInfo[] }>("/api/sessions").then(
+    (r) => r.sessions ?? [],
+  );
 
 export const createSession = (name: string) =>
   apiPost<{ id: string }>("/api/sessions", { name });
 
 export const deleteSession = (id: string) => apiDelete(`/api/sessions/${id}`);
 
+export const renameSession = (id: string, name: string) =>
+  apiPut<{ id: string; name: string }>(`/api/sessions/${id}/name`, { name });
+
 const postVoid = async (path: string): Promise<void> => {
   const r = await fetch(apiUrl(path), {
     method: "POST",
-    headers: { "X-Client-Id": getClientId(), "X-API-Key": getApiKey(), "Content-Type": "application/json" },
+    headers: {
+      "X-Client-Id": getClientId(),
+      "X-API-Key": getApiKey(),
+      "Content-Type": "application/json",
+    },
     body: "{}",
   });
   if (!r.ok) throw new Error(`${path} ${r.status}`);
 };
 
-export const logoutSession = (id: string) => postVoid(`/api/sessions/${id}/logout`);
+export const logoutSession = (id: string) =>
+  postVoid(`/api/sessions/${id}/logout`);
 
 export const pairSession = (id: string) => postVoid(`/api/sessions/${id}/pair`);
 
@@ -33,10 +43,17 @@ export const pairSessionCode = (id: string, phone: string) =>
 export const submitPasskeyAssertion = (id: string, assertion: unknown) =>
   apiPost<{ ok: boolean }>(`/api/sessions/${id}/pair-passkey`, assertion);
 
-export const setRecording = async (id: string, enabled: boolean): Promise<void> => {
+export const setRecording = async (
+  id: string,
+  enabled: boolean,
+): Promise<void> => {
   const r = await fetch(apiUrl(`/api/sessions/${id}/recording`), {
     method: "PUT",
-    headers: { "X-Client-Id": getClientId(), "X-API-Key": getApiKey(), "Content-Type": "application/json" },
+    headers: {
+      "X-Client-Id": getClientId(),
+      "X-API-Key": getApiKey(),
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({ enabled }),
   });
   if (!r.ok) throw new Error(`recording ${r.status}`);
@@ -68,13 +85,16 @@ export type SIPExtConfig = {
 export const getSIPExt = (id: string) =>
   apiGet<SIPExtConfig>(`/api/sessions/${id}/sip-ext`);
 
-export const setSIPExt = (id: string, cfg: Omit<SIPExtConfig, "status" | "error" | "advertise">) =>
-  apiPost<{ status: string }>(`/api/sessions/${id}/sip-ext`, cfg);
+export const setSIPExt = (
+  id: string,
+  cfg: Omit<SIPExtConfig, "status" | "error" | "advertise">,
+) => apiPost<{ status: string }>(`/api/sessions/${id}/sip-ext`, cfg);
 
 // Opções da conta no WhatsApp (GET/PUT /options).
 export type SessionOptions = { read_messages: boolean; always_online: boolean };
 
-export const getOptions = (id: string) => apiGet<SessionOptions>(`/api/sessions/${id}/options`);
+export const getOptions = (id: string) =>
+  apiGet<SessionOptions>(`/api/sessions/${id}/options`);
 
 export const setOptions = (id: string, opts: SessionOptions) =>
   apiPut<SessionOptions>(`/api/sessions/${id}/options`, opts);
@@ -82,7 +102,11 @@ export const setOptions = (id: string, opts: SessionOptions) =>
 export const setProxy = async (id: string, proxy: string): Promise<void> => {
   const r = await fetch(apiUrl(`/api/sessions/${id}/proxy`), {
     method: "PUT",
-    headers: { "X-Client-Id": getClientId(), "X-API-Key": getApiKey(), "Content-Type": "application/json" },
+    headers: {
+      "X-Client-Id": getClientId(),
+      "X-API-Key": getApiKey(),
+      "Content-Type": "application/json",
+    },
     body: JSON.stringify({ proxy }),
   });
   if (!r.ok) {
@@ -114,4 +138,6 @@ export type NativeFormInfo = {
 };
 
 export const listNativeForms = (id: string) =>
-  apiGet<{ forms: NativeFormInfo[]; count: number }>(`/api/sessions/${id}/native-forms`);
+  apiGet<{ forms: NativeFormInfo[]; count: number }>(
+    `/api/sessions/${id}/native-forms`,
+  );

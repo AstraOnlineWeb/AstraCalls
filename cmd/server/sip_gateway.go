@@ -135,12 +135,12 @@ func NewSIPGateway(sessions *SessionManager, log *slog.Logger) (*SIPGateway, err
 		RewriteContact: true, // envia ao IP de origem do registro (NAT-friendly)
 	}
 
-	srv.OnRegister(gw.handleRegister)
-	srv.OnInvite(gw.handleInvite)
-	srv.OnBye(gw.handleBye)
-	srv.OnCancel(gw.handleCancel)
-	srv.OnAck(gw.handleAck)
-	srv.OnOptions(gw.handleOptions)
+	srv.OnRegister(gw.allowSIP(gw.handleRegister))
+	srv.OnInvite(gw.allowSIP(gw.handleInvite))
+	srv.OnBye(gw.allowSIP(gw.handleBye))
+	srv.OnCancel(gw.allowSIP(gw.handleCancel))
+	srv.OnAck(gw.allowSIP(gw.handleAck))
+	srv.OnOptions(gw.allowSIP(gw.handleOptions))
 
 	return gw, nil
 }

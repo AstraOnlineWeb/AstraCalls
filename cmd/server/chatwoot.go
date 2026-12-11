@@ -1197,7 +1197,10 @@ func (s *server) handleChatwootWebhook(w http.ResponseWriter, r *http.Request) {
 		attempted = true
 		signed := sign(content)
 		var msg *waE2E.Message
-		if quote != nil {
+		if p := s.linkPreviewFor(signed); p != nil {
+			// com link: leva título, descrição e miniatura, como o app faz (linkpreview.go)
+			msg = linkPreviewMessage(signed, p, quote)
+		} else if quote != nil {
 			msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: proto.String(signed), ContextInfo: quote,
 			}}
