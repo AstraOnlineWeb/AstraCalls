@@ -348,10 +348,15 @@ func (s *Session) handleUnavailableOther(evt *events.UndecryptableMessage) {
 		"fromMe":      evt.Info.IsFromMe,
 		"restricted":  evt.UnavailableType == events.UnavailableTypeSenderDrop,
 	})
-	// Nota no Chatwoot só para sender_drop (conversa restrita: o conteúdo nunca
-	// vem). Nos outros tipos o whatsmeow pede a mensagem ao celular e ela pode
-	// chegar logo depois; avisar "só no celular" seria falso.
-	if evt.Info.IsFromMe || evt.UnavailableType != events.UnavailableTypeSenderDrop {
+	if evt.Info.IsFromMe {
+		return
+	}
+	if evt.UnavailableType != events.UnavailableTypeSenderDrop {
+		// O whatsmeow pede a mensagem ao celular da conta (AutomaticMessageRerequestFromPhone).
+		// Se ela não voltar no prazo, avisa no Chatwoot para não sumir em silêncio.
+		if phoneResendEnabled && phoneResendWait > 0 {
+			s.awaitPhoneResend(evt)
+		}
 		return
 	}
 	cfg := s.getChatwoot()
@@ -366,4 +371,68 @@ func (s *Session) handleUnavailableOther(evt *events.UndecryptableMessage) {
 	if err := cfg.postText(convID, notice, cwIncoming, "", "", 0, nil); err != nil {
 		s.log.Error("chatwoot: aviso de mensagem indisponível falhou", "err", err)
 	}
+}
+
+// phoneResendEnabled liga o pedido ao celular das mensagens <unavailable/>.
+var phoneResendEnabled = envInt("WACALLS_PHONE_RESEND", 1) != 0
+
+// phoneResendWait é quanto esperar o celular devolver a mensagem antes do aviso
+// no Chatwoot. 0 desliga o aviso (o pedido ao celular continua).
+var phoneResendWait = time.Duration(envInt("WACALLS_PHONE_RESEND_WAIT_SECONDS", 90)) * time.Second
+
+// unavailablePending: sessão|id -> chan fechado quando a mensagem é recuperada.
+var unavailablePending sync.Map
+
+// markUnavailableRecovered é chamado em todo events.Message: se o ID estava
+// aguardando reenvio do celular, encerra a espera (sem aviso).
+func (s *Session) markUnavailableRecovered(evt *events.Message) {
+	key := s.id + "|" + string(evt.Info.ID)
+	if v, ok := unavailablePending.LoadAndDelete(key); ok {
+		close(v.(chan struct{}))
+		s.log.Info("mensagem indisponível recuperada pelo celular", "id", evt.Info.ID,
+			"chat", evt.Info.Chat.String(), "requestId", evt.UnavailableRequestID)
+	}
+}
+
+func (s *Session) awaitPhoneResend(evt *events.UndecryptableMessage) {
+	key := s.id + "|" + string(evt.Info.ID)
+	done := make(chan struct{})
+	if _, dup := unavailablePending.LoadOrStore(key, done); dup {
+		return
+	}
+	go func() {
+		select {
+		case <-done:
+			return
+		case <-time.After(phoneResendWait):
+		}
+		if _, still := unavailablePending.LoadAndDelete(key); !still {
+			return // recuperada no limite do prazo
+		}
+		s.log.Warn("mensagem indisponível não devolvida pelo celular", "id", evt.Info.ID,
+			"chat", evt.Info.Chat.String(), "type", string(evt.UnavailableType), "wait", phoneResendWait.String())
+		s.dispatchWebhook("message_unavailable_timeout", map[string]any{
+			"id": evt.Info.ID, "chat": evt.Info.Chat.String(), "sender": evt.Info.Sender.String(),
+			"senderPhone": s.realPhone(evt.Info.Sender), "type": string(evt.UnavailableType),
+			"timestamp": evt.Info.Timestamp.UnixMilli(),
+		})
+		cfg := s.getChatwoot()
+		if !cfg.valid() {
+			return
+		}
+		convID, prefix, ok := s.viewOnceConversation(cfg, &evt.Info)
+		if !ok {
+			return
+		}
+		what := "uma mensagem"
+		if evt.Info.Type == "media" {
+			what = "uma mídia (foto, vídeo, áudio ou arquivo)"
+		}
+		notice := prefix + "⏳ _Mensagem não recebida pela conexão_\n_O cliente enviou " + what +
+			" às " + evt.Info.Timestamp.In(brt).Format("15:04") +
+			", mas o WhatsApp não entregou o conteúdo a este aparelho e o celular da empresa não o reenviou. Veja no celular._"
+		if err := cfg.postText(convID, notice, cwIncoming, "", "", 0, nil); err != nil {
+			s.log.Error("chatwoot: aviso de mensagem não recebida falhou", "err", err)
+		}
+	}()
 }

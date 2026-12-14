@@ -872,6 +872,7 @@ func (s *Session) handleEvent(rawEvt any) {
 		go s.handleReachoutTimelock(evt)
 		s.refreshMessageCappingSoon(2 * time.Second)
 	case *events.Message:
+		s.markUnavailableRecovered(evt)
 		assoc := unwrapAssociatedChild(evt)
 		if s.log.Enabled(context.Background(), slog.LevelDebug) {
 			s.log.Debug("mensagem recebida", "id", evt.Info.ID, "chat", evt.Info.Chat.String(),
@@ -1326,6 +1327,11 @@ var unifiedSessionInterval = time.Duration(envInt("WACALLS_UNIFIED_SESSION_MINUT
 // configureClient aplica as opções do whatsmeow comuns a todo client de sessão.
 func configureClient(client *whatsmeow.Client) {
 	client.UnifiedSessionInterval = unifiedSessionInterval
+	// Mensagem que chega como <unavailable/> (o celular de quem envia não gerou
+	// a cópia cifrada p/ este aparelho): pede ao celular da conta o reenvio
+	// (PLACEHOLDER_MESSAGE_RESEND), como o WhatsApp Web faz no "Aguardando
+	// mensagem". Ela volta como events.Message comum, com ID e horário originais.
+	client.AutomaticMessageRerequestFromPhone = phoneResendEnabled
 }
 
 func (s *Session) shutdown() {
