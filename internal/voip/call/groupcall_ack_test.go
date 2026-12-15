@@ -3,6 +3,7 @@ package call
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -52,42 +53,27 @@ func (g *groupAckSock) Query(_ context.Context, node waBinary.Node) (*waBinary.N
 	}}}}, nil
 }
 
-func TestStartGroupCallRetriesRefusedCapability(t *testing.T) {
-	groupAudioCapIndex.Store(0)
-	defer groupAudioCapIndex.Store(0)
-	caps := signaling.GroupOfferCapabilities(false)
+func TestStartGroupCallAck(t *testing.T) {
 	self := types.JID{User: "111", Device: 63, Server: types.HiddenUserServer}
 	targets := []types.JID{types.NewJID("222", types.HiddenUserServer), types.NewJID("333", types.HiddenUserServer)}
-	sock := &groupAckSock{self: self, selfErr: func(c []byte) string {
-		if bytes.Equal(c, caps[2]) {
-			return ""
-		}
-		return "427"
-	}}
-	m := NewGroupCallManager(sock, slog.Default())
-	id, err := m.StartGroupCall(context.Background(), targets, types.JID{}, false)
-	if err != nil || len(sock.caps) != 3 {
-		t.Fatalf("err=%v tentativas=%d, quero sucesso na 3ª", err, len(sock.caps))
-	}
-	if id != sock.callIDs[2] || m.CallID() != id || sock.callIDs[0] == sock.callIDs[1] {
-		t.Fatalf("call-id devolvido %s, enviados %v", id, sock.callIDs)
-	}
-	// a próxima chamada começa pela que funcionou
-	sock.caps = nil
-	if _, err = m.StartGroupCall(context.Background(), targets, types.JID{}, false); err != nil || len(sock.caps) != 1 {
-		t.Fatalf("2ª chamada: err=%v tentativas=%d", err, len(sock.caps))
-	}
-}
-
-func TestStartGroupCallReportsRefusal(t *testing.T) {
-	self := types.JID{User: "111", Device: 63, Server: types.HiddenUserServer}
-	targets := []types.JID{types.NewJID("222", types.HiddenUserServer), types.NewJID("333", types.HiddenUserServer)}
-	for code, tries := range map[string]int{"427": 3, "411": 1} {
+	for _, code := range []string{"", "427", "411"} {
 		sock := &groupAckSock{self: self, selfErr: func([]byte) string { return code }}
 		m := NewGroupCallManager(sock, slog.Default())
-		_, err := m.StartGroupCall(context.Background(), targets, types.JID{}, true)
-		if err == nil || !strings.Contains(err.Error(), code) || len(sock.caps) != tries || m.CallID() != "" {
-			t.Errorf("%s: err=%v tentativas=%d callID=%q", code, err, len(sock.caps), m.CallID())
+		id, err := m.StartGroupCall(context.Background(), targets, types.JID{}, false)
+		if len(sock.caps) != 1 || !bytes.Equal(sock.caps[0], signaling.CapabilityGroupOffer) {
+			t.Fatalf("%q: capabilities enviadas %x", code, sock.caps)
+		}
+		if code == "" {
+			if err != nil || id == "" || m.CallID() != id {
+				t.Errorf("aceita: id=%q callID=%q err=%v", id, m.CallID(), err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), code) || m.CallID() != "" {
+			t.Errorf("%s: err=%v callID=%q", code, err, m.CallID())
+		}
+		if errors.Is(err, ErrGroupCallingNotEnabled) != (code == "427") {
+			t.Errorf("%s: tipo de erro errado: %v", code, err)
 		}
 	}
 }

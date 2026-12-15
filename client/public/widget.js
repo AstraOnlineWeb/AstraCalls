@@ -61,7 +61,11 @@
       headers: { "Content-Type": "application/json", "X-API-Key": KEY },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     }).then(function (r) {
-      if (!r.ok) throw new Error(path + " " + r.status);
+      if (!r.ok) {
+        return r.json().catch(function () { return null; }).then(function (b) {
+          throw new Error((b && b.error) || path + " " + r.status);
+        });
+      }
       return r.json();
     });
   }

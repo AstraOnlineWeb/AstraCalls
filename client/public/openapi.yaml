@@ -1013,8 +1013,9 @@ paths:
                   targets: { type: integer, description: "Destinos efetivamente chamados (máx. 31)" }
                   video: { type: boolean }
         "400": { description: "groupJid inválido ou menos de 2 destinos" }
+        "403": { description: "`code: group_calling_not_enabled` — o WhatsApp ainda não liberou chamada em grupo por aparelho conectado para este número (erro 427). Dá para conferir antes em `GET .../abprops?code=20924` (`value: \"1\"` = liberado)" }
         "501": { description: Chamada em grupo desligada (experimental) }
-        "502": { description: "Falha ao ler o grupo (groupJid) ou ao enviar o offer" }
+        "502": { description: "Falha ao ler o grupo (groupJid) ou o WhatsApp recusou o offer por outro motivo" }
         "503": { $ref: "#/components/responses/NotPaired" }
   /api/sessions/{sid}/calls/group/end:
     post:

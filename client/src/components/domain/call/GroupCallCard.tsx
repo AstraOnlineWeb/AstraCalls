@@ -134,7 +134,9 @@ export const GroupCallCard = ({ sid }: { sid: string }) => {
     } catch (e) {
       await cleanup();
       setStatus("idle");
-      toast.error((e as Error).message || "Falha ao iniciar a chamada em grupo");
+      // o erro da API vem como "rota status {json}": mostra só o motivo
+      const msg = (e as Error).message || "";
+      toast.error(/"error":"([^"]+)"/.exec(msg)?.[1] || msg || "Falha ao iniciar a chamada em grupo");
     }
   };
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -201,6 +200,10 @@ func (m *GroupCallManager) StartGroupCall(ctx context.Context, targets []types.J
 		selfDevices = append(selfDevices, signaling.GroupCallDevice{JID: self})
 	}
 	selfDevices[selfIdx].CapabilityVersion = 1
+	selfDevices[selfIdx].Capability = signaling.CapabilityGroupOffer
+	if video {
+		selfDevices[selfIdx].Capability = signaling.CapabilityGroupVideoOffer
+	}
 	// Descobre devices de cada alvo (um participante por usuário, com seus devices).
 	participants := []signaling.GroupCallParticipant{{
 		JID:     self.ToNonAD(),
@@ -232,75 +235,59 @@ func (m *GroupCallManager) StartGroupCall(ctx context.Context, targets []types.J
 	}
 	m.End()
 
-	// Tenta as capabilities conhecidas até o servidor aceitar a NOSSA entrada (427 =
-	// versão recusada). Cada tentativa é uma chamada nova (call-id próprio).
-	caps := signaling.GroupOfferCapabilities(video)
-	first := groupCapIndex(video).Load()
-	for i := range caps {
-		idx := (int(first) + i) % len(caps)
-		selfDevices[selfIdx].Capability = append([]byte(nil), caps[idx]...)
-		callID := newGroupCallID()
-		offer, err := signaling.BuildInitialGroupOffer(signaling.InitialGroupOfferParams{
-			CallID: callID, CallCreator: self, GroupJID: groupJID, Participants: participants, Video: video,
-		})
-		if err != nil {
-			return "", err
-		}
+	callID := newGroupCallID()
+	offer, err := signaling.BuildInitialGroupOffer(signaling.InitialGroupOfferParams{
+		CallID: callID, CallCreator: self, GroupJID: groupJID, Participants: participants, Video: video,
+	})
+	if err != nil {
+		return "", err
+	}
 
-		m.mu.Lock()
-		m.callID = callID
-		m.creator = self
-		m.selfLID = self
-		m.selfID = media.FormatParticipantID(self.String())
-		m.groupJID = groupJID
-		m.video = video
-		m.isCreator = true
-		m.mu.Unlock()
+	m.mu.Lock()
+	m.callID = callID
+	m.creator = self
+	m.selfLID = self
+	m.selfID = media.FormatParticipantID(self.String())
+	m.groupJID = groupJID
+	m.video = video
+	m.isCreator = true
+	m.mu.Unlock()
 
-		capHex := hex.EncodeToString(caps[idx])
-		m.log.Info("group offer sent", "call_id", callID, "targets", len(targets), "video", video, "capability", capHex)
-		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupOfferAckTimeout)
-		ack, err := m.sock.Query(qctx, offer)
-		cancel()
-		if err != nil {
-			// sem resposta não dá para afirmar que foi recusada: segue como enviada
-			m.log.Error("group offer query error", "err", err, "call_id", callID)
-			return callID, nil
-		}
-		code := groupOfferSelfError(ack, self)
-		if ack != nil {
-			m.log.Info("group offer ACK", "call_id", callID, "self_error", code, "xml", ack.String())
-		}
-		switch code {
-		case "":
-			groupCapIndex(video).Store(int32(idx))
-			return callID, nil
-		case groupErrCapability:
-			m.log.Warn("group: capability recusada pelo WhatsApp (427)", "call_id", callID, "capability", capHex)
-			continue
-		}
+	// Espera o ack: é nele que o servidor diz se aceitou a NOSSA entrada. Antes a
+	// recusa só ia para o log e o painel ficava preso em "conectando".
+	m.log.Info("group offer sent", "call_id", callID, "targets", len(targets), "video", video)
+	qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupOfferAckTimeout)
+	defer cancel()
+	ack, err := m.sock.Query(qctx, offer)
+	if err != nil {
+		// sem resposta não dá para afirmar que foi recusada: segue como enviada
+		m.log.Error("group offer query error", "err", err, "call_id", callID)
+		return callID, nil
+	}
+	code := groupOfferSelfError(ack, self)
+	if ack != nil {
+		m.log.Info("group offer ACK", "call_id", callID, "self_error", code, "xml", ack.String())
+	}
+	switch code {
+	case "":
+		return callID, nil
+	case groupErrNotEnabled:
 		m.End()
-		return "", &CallError{"o WhatsApp recusou a chamada em grupo (erro " + code + ")"}
+		return "", ErrGroupCallingNotEnabled
 	}
 	m.End()
-	return "", &CallError{"o WhatsApp recusou a chamada em grupo (erro 427: versão de chamada não aceita)"}
+	return "", &CallError{"o WhatsApp recusou a chamada em grupo (erro " + code + ")"}
 }
 
 const (
-	groupErrCapability   = "427"
+	groupErrNotEnabled   = "427"
 	groupOfferAckTimeout = 15 * time.Second
 )
 
-// Última capability aceita pelo servidor (índice em GroupOfferCapabilities), para as
-// próximas chamadas não repetirem as recusadas.
-var groupAudioCapIndex, groupVideoCapIndex atomic.Int32
-
-func groupCapIndex(video bool) *atomic.Int32 {
-	if video {
-		return &groupVideoCapIndex
-	}
-	return &groupAudioCapIndex
-}
+// ErrGroupCallingNotEnabled: erro 427 na nossa entrada do offer. O WhatsApp libera
+// chamada de grupo por aparelho conectado conta a conta (flag
+// enable_web_group_calling, config_code 20924); a capability enviada não muda isso.
+var ErrGroupCallingNotEnabled = &CallError{"o WhatsApp ainda não liberou chamada em grupo por aparelho conectado para este número (erro 427)"}
 
 // groupOfferSelfError devolve o código com que o servidor recusou a NOSSA entrada no
 // offer de grupo, ou "" se ela foi aceita. O erro de outro participante (ex.: número

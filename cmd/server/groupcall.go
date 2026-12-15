@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"strings"
@@ -166,6 +167,10 @@ func (s *server) handleStartGroupCall(w http.ResponseWriter, r *http.Request) {
 
 	gc := sess.ensureGroupCall()
 	callID, err := gc.StartGroupCall(r.Context(), targets, groupJID, body.Video)
+	if errors.Is(err, call.ErrGroupCallingNotEnabled) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error(), "code": "group_calling_not_enabled"})
+		return
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return

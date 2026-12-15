@@ -22,32 +22,11 @@ var (
 // CapabilityOffer expõe a capability de offer (bytes) p/ o pacote call.
 var CapabilityOffer = capabilityOffer
 
-// Capabilities do nosso aparelho no offer de GRUPO, na ordem em que são tentadas.
-// O servidor recusa a NOSSA entrada com erro 427 quando a versão declarada não é
-// aceita, e o valor do WhatsApp Web muda com o tempo:
-//   - f1…bb53: WhatsApp Web em 2026-12-15 (preaccept real, com e sem vídeo);
-//   - f5…53: WhatsApp Web em 2026-10-03 (bb) e celular (fa); passou a dar 427 em 12/2026;
-//   - f7…13: a de 1:1, usada também no grupo pelo meowcaller.
-var (
-	groupOfferCapabilities = [][]byte{
-		{0x01, 0x05, 0xf1, 0x09, 0xe0, 0xbb, 0x53},
-		{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xbb, 0x53},
-		{0x01, 0x05, 0xf7, 0x09, 0xe0, 0xbb, 0x13},
-	}
-	groupVideoOfferCapabilities = [][]byte{
-		{0x01, 0x05, 0xf1, 0x09, 0xe0, 0xbb, 0x53},
-		{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xfa, 0x53},
-		{0x01, 0x05, 0xf7, 0x09, 0xe0, 0xfa, 0x13},
-	}
-)
-
-// GroupOfferCapabilities devolve as capabilities candidatas do offer de grupo.
-func GroupOfferCapabilities(video bool) [][]byte {
-	if video {
-		return groupVideoOfferCapabilities
-	}
-	return groupOfferCapabilities
-}
+// CapabilityGroupOffer é a capability do nosso aparelho no offer de GRUPO, capturada
+// de uma chamada de grupo real do WhatsApp Web (2026-10-03) e validada em chamada.
+// Difere da de 1:1 em 2 bytes (f5...53). Para vídeo muda o byte 5 (fa no lugar de bb).
+var CapabilityGroupOffer = []byte{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xbb, 0x53}
+var CapabilityGroupVideoOffer = []byte{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xfa, 0x53}
 
 func BuildOfferStanza(ctx context.Context, sock core.VoipSocket, callID string, callKey []byte, peerJid types.JID, isVideo bool) (waBinary.Node, []types.JID, error) {
 	creator := sock.OwnLID()
