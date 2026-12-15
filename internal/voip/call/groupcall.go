@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -178,36 +179,28 @@ func (m *GroupCallManager) StartGroupCall(ctx context.Context, targets []types.J
 		return "", &CallError{"group call needs at least 2 targets"}
 	}
 
-	// Capability do nosso device: áudio ou vídeo de grupo.
-	selfCap := signaling.CapabilityGroupOffer
-	if video {
-		selfCap = signaling.CapabilityGroupVideoOffer
-	}
 	// NOSSO usuário precisa listar TODOS os nossos devices (celular + vinculados), não
 	// só o device do gateway — senão o servidor recusa nossa própria entrada com
 	// erro 411 (phash/device-list incompatível) e a chamada não engata de verdade. O
 	// celular só precisa estar LISTADO (p/ o hash bater); ele NÃO precisa entrar na call.
 	// A capability de grupo vai só no nosso device (o gateway).
 	var selfDevices []signaling.GroupCallDevice
-	seenSelf := false
+	selfIdx := -1
 	if devs, err := m.sock.GetUSyncDevices(ctx, []types.JID{self.ToNonAD()}); err == nil {
 		for _, d := range devs {
-			dev := signaling.GroupCallDevice{JID: d}
 			if d == self {
-				dev.CapabilityVersion = 1
-				dev.Capability = append([]byte(nil), selfCap...)
-				seenSelf = true
+				selfIdx = len(selfDevices)
 			}
-			selfDevices = append(selfDevices, dev)
+			selfDevices = append(selfDevices, signaling.GroupCallDevice{JID: d})
 		}
 	} else {
 		m.log.Warn("group: não consegui listar nossos devices, uso só o gateway", "err", err)
 	}
-	if !seenSelf {
-		selfDevices = append(selfDevices, signaling.GroupCallDevice{
-			JID: self, CapabilityVersion: 1, Capability: append([]byte(nil), selfCap...),
-		})
+	if selfIdx < 0 {
+		selfIdx = len(selfDevices)
+		selfDevices = append(selfDevices, signaling.GroupCallDevice{JID: self})
 	}
+	selfDevices[selfIdx].CapabilityVersion = 1
 	// Descobre devices de cada alvo (um participante por usuário, com seus devices).
 	participants := []signaling.GroupCallParticipant{{
 		JID:     self.ToNonAD(),
@@ -228,14 +221,6 @@ func (m *GroupCallManager) StartGroupCall(ctx context.Context, targets []types.J
 		participants = append(participants, p)
 	}
 
-	callID := newGroupCallID()
-	offer, err := signaling.BuildInitialGroupOffer(signaling.InitialGroupOfferParams{
-		CallID: callID, CallCreator: self, GroupJID: groupJID, Participants: participants, Video: video,
-	})
-	if err != nil {
-		return "", err
-	}
-
 	// Zera TODO o estado da chamada anterior antes de instalar a nova. Sem isso,
 	// uma chamada que não foi encerrada por End() (ex.: todos saíram, o atendente
 	// não desligou e já ligou de novo) deixava rosterTxID/epochTxID da chamada
@@ -247,30 +232,93 @@ func (m *GroupCallManager) StartGroupCall(ctx context.Context, targets []types.J
 	}
 	m.End()
 
-	m.mu.Lock()
-	m.callID = callID
-	m.creator = self
-	m.selfLID = self
-	m.selfID = media.FormatParticipantID(self.String())
-	m.groupJID = groupJID
-	m.video = video
-	m.isCreator = true
-	m.mu.Unlock()
-
-	go func() {
-		ack, err := m.sock.Query(context.Background(), offer)
+	// Tenta as capabilities conhecidas até o servidor aceitar a NOSSA entrada (427 =
+	// versão recusada). Cada tentativa é uma chamada nova (call-id próprio).
+	caps := signaling.GroupOfferCapabilities(video)
+	first := groupCapIndex(video).Load()
+	for i := range caps {
+		idx := (int(first) + i) % len(caps)
+		selfDevices[selfIdx].Capability = append([]byte(nil), caps[idx]...)
+		callID := newGroupCallID()
+		offer, err := signaling.BuildInitialGroupOffer(signaling.InitialGroupOfferParams{
+			CallID: callID, CallCreator: self, GroupJID: groupJID, Participants: participants, Video: video,
+		})
 		if err != nil {
+			return "", err
+		}
+
+		m.mu.Lock()
+		m.callID = callID
+		m.creator = self
+		m.selfLID = self
+		m.selfID = media.FormatParticipantID(self.String())
+		m.groupJID = groupJID
+		m.video = video
+		m.isCreator = true
+		m.mu.Unlock()
+
+		capHex := hex.EncodeToString(caps[idx])
+		m.log.Info("group offer sent", "call_id", callID, "targets", len(targets), "video", video, "capability", capHex)
+		qctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), groupOfferAckTimeout)
+		ack, err := m.sock.Query(qctx, offer)
+		cancel()
+		if err != nil {
+			// sem resposta não dá para afirmar que foi recusada: segue como enviada
 			m.log.Error("group offer query error", "err", err, "call_id", callID)
-			return
+			return callID, nil
 		}
+		code := groupOfferSelfError(ack, self)
 		if ack != nil {
-			// DIAGNÓSTICO: o ack do servidor diz se o offer de grupo foi aceito ou
-			// rejeitado (e por quê). É o que falta pra saber por que não toca.
-			m.log.Info("group offer ACK", "call_id", callID, "xml", ack.String())
+			m.log.Info("group offer ACK", "call_id", callID, "self_error", code, "xml", ack.String())
 		}
-	}()
-	m.log.Info("group offer sent", "call_id", callID, "targets", len(targets), "video", video)
-	return callID, nil
+		switch code {
+		case "":
+			groupCapIndex(video).Store(int32(idx))
+			return callID, nil
+		case groupErrCapability:
+			m.log.Warn("group: capability recusada pelo WhatsApp (427)", "call_id", callID, "capability", capHex)
+			continue
+		}
+		m.End()
+		return "", &CallError{"o WhatsApp recusou a chamada em grupo (erro " + code + ")"}
+	}
+	m.End()
+	return "", &CallError{"o WhatsApp recusou a chamada em grupo (erro 427: versão de chamada não aceita)"}
+}
+
+const (
+	groupErrCapability   = "427"
+	groupOfferAckTimeout = 15 * time.Second
+)
+
+// Última capability aceita pelo servidor (índice em GroupOfferCapabilities), para as
+// próximas chamadas não repetirem as recusadas.
+var groupAudioCapIndex, groupVideoCapIndex atomic.Int32
+
+func groupCapIndex(video bool) *atomic.Int32 {
+	if video {
+		return &groupVideoCapIndex
+	}
+	return &groupAudioCapIndex
+}
+
+// groupOfferSelfError devolve o código com que o servidor recusou a NOSSA entrada no
+// offer de grupo, ou "" se ela foi aceita. O erro de outro participante (ex.: número
+// que não recebe chamada) não impede a chamada e é ignorado.
+func groupOfferSelfError(ack *waBinary.Node, self types.JID) string {
+	if ack == nil {
+		return ""
+	}
+	if info, ok := ack.GetOptionalChildByTag("group_info"); ok {
+		for _, u := range info.GetChildrenByTag("user") {
+			ag := u.AttrGetter()
+			if ag.OptionalJIDOrEmpty("jid").User == self.User {
+				return ag.OptionalString("error")
+			}
+		}
+		return ""
+	}
+	return ack.AttrGetter().OptionalString("error")
 }
 
 // HandleUnknownCall roteia um nó de controle de chamada (UnknownCallEvent) para o

@@ -22,17 +22,32 @@ var (
 // CapabilityOffer expõe a capability de offer (bytes) p/ o pacote call.
 var CapabilityOffer = capabilityOffer
 
-// CapabilityGroupOffer é a capability que o WhatsApp Web envia no offer de GRUPO
-// (capturada de uma chamada de grupo REAL do WhatsApp Web, 2026-10-03). Difere da de
-// 1:1 (f7...13) em 2 bytes (f5...53) — é o bit que diz ao servidor "este cliente faz
-// chamada de grupo". Usar a de 1:1 fazia o servidor recusar o offer de grupo com 427.
-var capabilityGroupOffer = []byte{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xbb, 0x53}
-var CapabilityGroupOffer = capabilityGroupOffer
+// Capabilities do nosso aparelho no offer de GRUPO, na ordem em que são tentadas.
+// O servidor recusa a NOSSA entrada com erro 427 quando a versão declarada não é
+// aceita, e o valor do WhatsApp Web muda com o tempo:
+//   - f1…bb53: WhatsApp Web em 2026-12-15 (preaccept real, com e sem vídeo);
+//   - f5…53: WhatsApp Web em 2026-10-03 (bb) e celular (fa); passou a dar 427 em 12/2026;
+//   - f7…13: a de 1:1, usada também no grupo pelo meowcaller.
+var (
+	groupOfferCapabilities = [][]byte{
+		{0x01, 0x05, 0xf1, 0x09, 0xe0, 0xbb, 0x53},
+		{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xbb, 0x53},
+		{0x01, 0x05, 0xf7, 0x09, 0xe0, 0xbb, 0x13},
+	}
+	groupVideoOfferCapabilities = [][]byte{
+		{0x01, 0x05, 0xf1, 0x09, 0xe0, 0xbb, 0x53},
+		{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xfa, 0x53},
+		{0x01, 0x05, 0xf7, 0x09, 0xe0, 0xfa, 0x13},
+	}
+)
 
-// CapabilityGroupVideoOffer é a capability de chamada de grupo com VÍDEO (visto nos
-// group_updates reais: 0105f509e0fa53, difere da de áudio só no byte 5: fa vs bb).
-var capabilityGroupVideoOffer = []byte{0x01, 0x05, 0xf5, 0x09, 0xe0, 0xfa, 0x53}
-var CapabilityGroupVideoOffer = capabilityGroupVideoOffer
+// GroupOfferCapabilities devolve as capabilities candidatas do offer de grupo.
+func GroupOfferCapabilities(video bool) [][]byte {
+	if video {
+		return groupVideoOfferCapabilities
+	}
+	return groupOfferCapabilities
+}
 
 func BuildOfferStanza(ctx context.Context, sock core.VoipSocket, callID string, callKey []byte, peerJid types.JID, isVideo bool) (waBinary.Node, []types.JID, error) {
 	creator := sock.OwnLID()
