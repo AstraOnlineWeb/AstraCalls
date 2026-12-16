@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -258,17 +259,14 @@ func (s *Session) chatwootAlert(text string) {
 	if !cfg.valid() {
 		return
 	}
-	contactID, sourceID, err := cfg.ensureContact(cwSystemContactID, "", "AstraCalls (sistema)", "")
+	_, convID, err := cfg.ensureTicket(cwSystemContactID, "", "AstraCalls (sistema)", "", false)
 	if err != nil {
-		s.log.Error("chatwoot: alerta — ensure contact falhou", "err", err)
+		s.log.Error("chatwoot: alerta — abrir conversa falhou", "err", err)
 		return
 	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
-	if err != nil {
-		s.log.Error("chatwoot: alerta — ensure conversation falhou", "err", err)
-		return
-	}
-	if err := cfg.postText(convID, text, cwIncoming, sourceID, "", 0, nil); err != nil {
+	// source_id próprio por aviso: com o mesmo valor em todos, um Chatwoot que
+	// deduplica por source_id só mostraria o primeiro.
+	if err := cfg.postText(convID, text, cwIncoming, "alert:"+rand.Text(), "", 0, nil); err != nil {
 		s.log.Error("chatwoot: alerta — post falhou", "err", err)
 	}
 }
