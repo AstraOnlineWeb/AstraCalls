@@ -5,9 +5,11 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestConfigureClientEnablesPhoneResend(t *testing.T) {
@@ -20,16 +22,17 @@ func TestConfigureClientEnablesPhoneResend(t *testing.T) {
 
 func TestMarkUnavailableRecoveredClosesPending(t *testing.T) {
 	s := &Session{id: "sx", log: slog.Default()}
+	txt := &waE2E.Message{Conversation: proto.String("oi")}
 	key := "sx|ABC"
 	done := make(chan struct{})
 	unavailablePending.Store(key, done)
-	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "OUTRA"}})
+	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "OUTRA"}, Message: txt})
 	select {
 	case <-done:
 		t.Fatal("ID diferente não pode encerrar a espera")
 	default:
 	}
-	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "ABC"}, UnavailableRequestID: "REQ"})
+	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "ABC"}, UnavailableRequestID: "REQ", Message: txt})
 	select {
 	case <-done:
 	default:
@@ -39,5 +42,5 @@ func TestMarkUnavailableRecoveredClosesPending(t *testing.T) {
 		t.Fatal("pendência deveria sair do mapa")
 	}
 	// segunda entrega do mesmo ID não pode dar panic (close duplo)
-	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "ABC"}})
+	s.markUnavailableRecovered(&events.Message{Info: types.MessageInfo{ID: "ABC"}, Message: txt})
 }

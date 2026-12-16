@@ -108,12 +108,7 @@ func (s *Session) chatwootUploadRecording(cfg ChatwootConfig, peerJID, path stri
 		return
 	}
 	chatID := phone + "@" + types.DefaultUserServer
-	contactID, sourceID, err := cfg.ensureContact(chatID, phone, phone, "")
-	if err != nil {
-		s.log.Error("recording: ensure contact falhou", "err", err)
-		return
-	}
-	convID, err := cfg.ensureConversationOpt(contactID, sourceID, true)
+	_, convID, err := cfg.ensureTicket(chatID, phone, phone, "", true)
 	if err != nil {
 		s.log.Error("recording: ensure conversation falhou", "err", err)
 		return

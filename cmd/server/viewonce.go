@@ -91,12 +91,7 @@ func (s *Session) viewOnceConversation(cfg ChatwootConfig, info *types.MessageIn
 	}
 
 	// grupos/canais não têm telefone -> phone == "" (busca por identifier)
-	contactID, sourceID, err := cfg.ensureContact(chatID, phone, name, avatar)
-	if err != nil {
-		s.log.Error("chatwoot: ensure contact (view-once) failed", "err", err)
-		return 0, "", false
-	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
+	_, convID, err := cfg.ensureTicket(chatID, phone, name, avatar, false)
 	if err != nil {
 		s.log.Error("chatwoot: ensure conversation (view-once) failed", "err", err)
 		return 0, "", false

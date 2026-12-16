@@ -215,12 +215,7 @@ func (s *Session) importConversation(cfg ChatwootConfig, conv *waHistorySync.Con
 		name = phone
 	}
 	avatar := s.cachedAvatar(jid)
-	contactID, sourceID, err := cfg.ensureContact(chatID, phone, name, avatar)
-	if err != nil {
-		s.log.Error("chatwoot: histórico — ensure contact falhou", "err", err)
-		return 0
-	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
+	_, convID, err := cfg.ensureTicket(chatID, phone, name, avatar, false)
 	if err != nil {
 		s.log.Error("chatwoot: histórico — ensure conversation falhou", "err", err)
 		return 0

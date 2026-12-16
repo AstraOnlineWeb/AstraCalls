@@ -384,13 +384,22 @@ var phoneResendWait = time.Duration(envInt("WACALLS_PHONE_RESEND_WAIT_SECONDS", 
 var unavailablePending sync.Map
 
 // markUnavailableRecovered é chamado em todo events.Message: se o ID estava
-// aguardando reenvio do celular, encerra a espera (sem aviso).
+// aguardando, encerra a espera (sem aviso). A cópia pode vir do celular da conta
+// (UnavailableRequestID preenchido) ou do próprio remetente, que reenvia sozinho.
 func (s *Session) markUnavailableRecovered(evt *events.Message) {
+	if !hasDeliverableContent(evt) {
+		return // só a chave do grupo: o conteúdo ainda não chegou
+	}
 	key := s.id + "|" + string(evt.Info.ID)
 	if v, ok := unavailablePending.LoadAndDelete(key); ok {
 		close(v.(chan struct{}))
-		s.log.Info("mensagem indisponível recuperada pelo celular", "id", evt.Info.ID,
-			"chat", evt.Info.Chat.String(), "requestId", evt.UnavailableRequestID)
+		if evt.UnavailableRequestID != "" {
+			s.log.Info("mensagem indisponível recuperada pelo celular", "id", evt.Info.ID,
+				"chat", evt.Info.Chat.String(), "requestId", evt.UnavailableRequestID)
+		} else {
+			s.log.Info("mensagem indisponível reenviada pelo remetente", "id", evt.Info.ID,
+				"chat", evt.Info.Chat.String())
+		}
 	}
 }
 
@@ -398,6 +407,10 @@ func (s *Session) awaitPhoneResend(evt *events.UndecryptableMessage) {
 	key := s.id + "|" + string(evt.Info.ID)
 	done := make(chan struct{})
 	if _, dup := unavailablePending.LoadOrStore(key, done); dup {
+		return
+	}
+	if deliveredMessages.has(key) {
+		unavailablePending.Delete(key) // chegou antes de a espera ser registrada
 		return
 	}
 	go func() {

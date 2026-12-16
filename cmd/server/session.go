@@ -872,6 +872,9 @@ func (s *Session) handleEvent(rawEvt any) {
 		go s.handleReachoutTimelock(evt)
 		s.refreshMessageCappingSoon(2 * time.Second)
 	case *events.Message:
+		if s.alreadyDelivered(evt) {
+			return
+		}
 		s.markUnavailableRecovered(evt)
 		assoc := unwrapAssociatedChild(evt)
 		if s.log.Enabled(context.Background(), slog.LevelDebug) {

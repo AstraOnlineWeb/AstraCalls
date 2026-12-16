@@ -105,8 +105,7 @@ func (s *Session) handleIncomingPollVote(evt *events.Message) {
 
 // chatwootPushVote posta o texto do voto na conversa do chat (1:1 ou grupo).
 func (s *Session) chatwootPushVote(cfg ChatwootConfig, evt *events.Message, text string) {
-	var contactID int
-	var sourceID string
+	var convID int
 	var err error
 	switch evt.Info.Chat.Server {
 	case types.GroupServer:
@@ -118,7 +117,7 @@ func (s *Session) chatwootPushVote(cfg ChatwootConfig, evt *events.Message, text
 		if n := s.cachedGroupName(group); n != "" {
 			name = n
 		}
-		contactID, sourceID, err = cfg.ensureContact(group.String(), "", name, "")
+		_, convID, err = cfg.ensureTicket(group.String(), "", name, "", false)
 	case types.DefaultUserServer, types.HiddenUserServer:
 		chat := evt.Info.Chat
 		phone := chat.User
@@ -129,16 +128,12 @@ func (s *Session) chatwootPushVote(cfg ChatwootConfig, evt *events.Message, text
 				phone = s.realPhone(chat)
 			}
 		}
-		contactID, sourceID, err = cfg.ensureContact(phone+"@"+types.DefaultUserServer, phone, phone, "")
+		_, convID, err = cfg.ensureTicket(phone+"@"+types.DefaultUserServer, phone, phone, "", false)
 	default:
 		return
 	}
 	if err != nil {
 		s.log.Error("chatwoot: voto - contato falhou", "err", err)
-		return
-	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
-	if err != nil {
 		return
 	}
 	_ = cfg.postText(convID, text, cwIncoming, "", "", 0, nil)

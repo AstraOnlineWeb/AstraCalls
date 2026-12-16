@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math"
 	"mime"
@@ -515,11 +516,8 @@ func (s *Session) groupJobTarget(group types.JID) (chatID, name, avatar string) 
 // groupConversation acha/cria o contato "grupo" (JID @g.us) e sua conversa.
 func (s *Session) groupConversation(cfg ChatwootConfig, group types.JID) (int, error) {
 	chatID, name, avatar := s.groupJobTarget(group)
-	contactID, sourceID, err := cfg.ensureContact(chatID, "", name, avatar)
-	if err != nil {
-		return 0, err
-	}
-	return cfg.ensureConversation(contactID, sourceID)
+	_, convID, err := cfg.ensureTicket(chatID, "", name, avatar, false)
+	return convID, err
 }
 
 // chatwootPushChannel abre/atualiza uma conversa no Chatwoot para um CANAL
@@ -684,14 +682,10 @@ func (s *Session) execChatwootJob(cfg ChatwootConfig, j cwJob) error {
 	if strings.TrimSpace(j.Text) == "" && !j.hasMedia() && formatReferralNote(j.Referral) == "" {
 		return nil
 	}
-	contactID, sourceID, err := cfg.ensureContact(j.ChatID, j.Phone, j.Name, j.Avatar, j.AltID)
-	if err != nil {
-		return fmt.Errorf("ensure contact: %w", err)
-	}
 	// nota privada espelhada (aparelho/API) vai no último ticket, sem abrir outro
-	convID, err := cfg.ensureConversationOpt(contactID, sourceID, j.Private)
+	_, convID, err := cfg.ensureTicket(j.ChatID, j.Phone, j.Name, j.Avatar, j.Private, j.AltID)
 	if err != nil {
-		return fmt.Errorf("ensure conversation: %w", err)
+		return err
 	}
 	// origem de anúncio (CTWA): nota privada avisando de qual campanha o contato
 	// veio. Best-effort e dedup por source_id derivado (não repete na reentrega);
@@ -922,6 +916,42 @@ func (c ChatwootConfig) ensureContactInbox(contactID int) (string, error) {
 		return "", e
 	}
 	return asStr(res["source_id"]), nil
+}
+
+// ticketLocks serializa "achar ou criar contato e conversa" por contato. Sem isso
+// duas mensagens quase simultâneas de um contato novo não encontravam nada e
+// criavam, cada uma, o seu contact_inbox e a sua conversa.
+var ticketLocks [256]sync.Mutex
+
+func ticketLock(c ChatwootConfig, chatID, phone string) *sync.Mutex {
+	who := chatID
+	if phone != "" {
+		// últimos 8 dígitos: o mesmo número com e sem o 9º dígito usa a mesma trava
+		who = digitsOnly(phone)
+		if len(who) > 8 {
+			who = who[len(who)-8:]
+		}
+	}
+	h := fnv.New32a()
+	fmt.Fprintf(h, "%s|%d|%d|%s", c.URL, c.AccountID, c.InboxID, who)
+	return &ticketLocks[h.Sum32()%uint32(len(ticketLocks))]
+}
+
+// ensureTicket garante contato e conversa, um de cada vez por contato.
+// reuseLast: ver ensureConversationOpt.
+func (c ChatwootConfig) ensureTicket(chatID, phone, name, avatarURL string, reuseLast bool, altIDs ...string) (contactID, convID int, err error) {
+	mu := ticketLock(c, chatID, phone)
+	mu.Lock()
+	defer mu.Unlock()
+	contactID, sourceID, err := c.ensureContact(chatID, phone, name, avatarURL, altIDs...)
+	if err != nil {
+		return 0, 0, fmt.Errorf("ensure contact: %w", err)
+	}
+	convID, err = c.ensureConversationOpt(contactID, sourceID, reuseLast)
+	if err != nil {
+		return contactID, 0, fmt.Errorf("ensure conversation: %w", err)
+	}
+	return contactID, convID, nil
 }
 
 // ensureConversation reutiliza uma conversa aberta da inbox ou cria uma nova.
@@ -1692,12 +1722,7 @@ func (s *server) handleChatwootOpenChannel(w http.ResponseWriter, r *http.Reques
 
 // openChatwootConversation garante contato + conversa e devolve os ids.
 func (s *server) openChatwootConversation(w http.ResponseWriter, cfg ChatwootConfig, chatID, name, avatar string) {
-	contactID, sourceID, err := cfg.ensureContact(chatID, "", name, avatar)
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
-		return
-	}
-	convID, err := cfg.ensureConversation(contactID, sourceID)
+	contactID, convID, err := cfg.ensureTicket(chatID, "", name, avatar, false)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
