@@ -44,7 +44,7 @@ jobs:
             runner: ubicloud-standard-4-arm
     steps:
       - name: Checkout (com submodulos)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
