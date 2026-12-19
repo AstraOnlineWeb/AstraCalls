@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -139,29 +140,60 @@ func (s *server) handleSendPoll(w http.ResponseWriter, r *http.Request) {
 	s.send(sess, w, r, b.To, poll)
 }
 
-// POST /api/sessions/{sid}/messages/link-preview  {to, url, text?, title?, description?}
+// POST /api/sessions/{sid}/messages/link-preview  {to, url?, text?, title?, description?, image?}
+// Busca título, descrição e foto da página (o que vier no corpo tem prioridade) e
+// manda a foto grande, como o app. url vazio usa o primeiro link do texto.
 func (s *server) handleSendLinkPreview(w http.ResponseWriter, r *http.Request) {
 	sess := s.pairedSession(w, r.PathValue("sid"))
 	if sess == nil {
 		return
 	}
 	var b struct {
-		To, URL, Text, Title, Description string
+		To, URL, Text, Title, Description, Image string
+		QuotedMessageID                          string   `json:"quotedMessageId"`
+		Participant                              string   `json:"participant"`
+		FromMe                                   bool     `json:"fromMe"`
+		Mentions                                 []string `json:"mentions"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.URL) == "" {
+	_ = json.NewDecoder(r.Body).Decode(&b)
+	if strings.TrimSpace(b.URL) == "" {
+		b.URL = firstURL(b.Text)
+	}
+	if strings.TrimSpace(b.URL) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url required"})
 		return
 	}
 	text := b.Text
 	if text == "" {
 		text = b.URL
+	} else if !strings.Contains(text, b.URL) {
+		text += "\n" + b.URL // o WhatsApp só liga a prévia a um link presente no texto
 	}
-	s.send(sess, w, r, b.To, &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-		Text:        proto.String(text),
-		MatchedText: proto.String(b.URL),
-		Title:       proto.String(b.Title),
-		Description: proto.String(b.Description),
-	}})
+	ctx, cancel := context.WithTimeout(r.Context(), linkPreviewAPITime)
+	defer cancel()
+	p := sess.fetchPreviewLogged(ctx, b.URL, "api")
+	if p == nil {
+		p = &linkPreview{URL: b.URL}
+	}
+	if b.Title != "" {
+		p.Title = b.Title
+	}
+	if b.Description != "" {
+		p.Description = b.Description
+	}
+	if b.Image != "" {
+		p.Thumbnail, p.Image = nil, nil
+		p.loadImage(ctx, linkPreviewHTTP, nil, b.Image)
+	}
+	var msg *waE2E.Message
+	if p.Title == "" && len(p.Thumbnail) == 0 {
+		msg = &waE2E.Message{Conversation: proto.String(text)} // página sem dados: segue como texto
+	} else {
+		msg = linkPreviewMessage(text, p, nil)
+		sess.linkPreviewUpload(ctx, msg, p)
+	}
+	applyContextInfo(msg, sess.buildSendContext(r.Context(), b.QuotedMessageID, b.Participant, b.FromMe, sess.autoMentions(r.Context(), b.To, text, b.Mentions)))
+	s.send(sess, w, r, b.To, msg)
 }
 
 // PUT /api/sessions/{sid}/messages/react  {to, messageId, reaction, participant?, fromMe?}

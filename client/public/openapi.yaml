@@ -1585,6 +1585,7 @@ paths:
               properties:
                 to: { type: string, example: "5561999999999", description: "Número (DDI+DDD) ou JID completo (...@s.whatsapp.net / ...@g.us)" }
                 text: { type: string, example: "Olá!" }
+                linkPreview: { type: boolean, default: false, description: "Envia a prévia (título, descrição e foto) do primeiro link do texto, buscando a página. Atrasa o envio em até 10 s; se a página não puder ser lida, sai sem prévia. Para escolher título/foto use /messages/link-preview" }
                 quotedMessageId: { type: string, description: "Cita (responde) a mensagem com esse id. O remetente/conteúdo da citada é resolvido automaticamente." }
                 participant: { type: string, description: "Opcional. Em grupo, o JID de quem enviou a mensagem citada (só se a resolução automática não achar)." }
                 fromMe: { type: boolean, description: "Opcional. true se a mensagem citada foi enviada por você." }
@@ -2391,7 +2392,14 @@ paths:
   /api/sessions/{sid}/messages/link-preview:
     post:
       tags: [Mensagens]
-      summary: Envia texto com prévia de link
+      summary: Envia texto com prévia de link (título, descrição e foto)
+      description: >
+        Busca na página o título, a descrição e a imagem (tags Open Graph: og:title,
+        og:description, og:image) e envia a mensagem com a prévia completa, com a
+        foto grande, como o app faz. O que vier no corpo substitui o que foi lido da
+        página. Se a página não puder ser lida e nada for informado, a mensagem sai
+        como texto. A busca tem até 10 s. O site precisa ser público (endereços
+        internos são recusados).
       parameters:
         - { $ref: "#/components/parameters/Sid" }
       requestBody:
@@ -2400,13 +2408,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [to, url]
+              required: [to]
               properties:
                 to: { type: string, example: "5561999999999" }
-                url: { type: string, example: "https://exemplo.com" }
-                text: { type: string, description: "Texto da mensagem (padrão = a própria URL)" }
-                title: { type: string }
-                description: { type: string }
+                url: { type: string, example: "https://exemplo.com/produto", description: "Link da prévia. Vazio = o primeiro link de `text`" }
+                text: { type: string, example: "🔥 Protetor Solar FPS 50\n👉 Quero esse: https://exemplo.com/produto", description: "Texto da mensagem (padrão = a própria URL). Se não contiver o link, ele é acrescentado no fim" }
+                title: { type: string, description: "Título da prévia (padrão = og:title da página)" }
+                description: { type: string, description: "Descrição da prévia (padrão = og:description)" }
+                image: { type: string, example: "https://exemplo.com/foto.jpg", description: "URL da foto da prévia (padrão = og:image). JPEG, PNG ou GIF, até 5 MB" }
+                quotedMessageId: { type: string }
+                mentions: { type: array, items: { type: string } }
       responses:
         "200": { $ref: "#/components/responses/SendOK" }
 

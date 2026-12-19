@@ -1225,9 +1225,15 @@ func (s *server) handleChatwootWebhook(w http.ResponseWriter, r *http.Request) {
 		attempted = true
 		signed := sign(content)
 		var msg *waE2E.Message
-		if p := s.linkPreviewFor(signed); p != nil {
-			// com link: leva título, descrição e miniatura, como o app faz (linkpreview.go)
+		pctx, pcancel := context.WithTimeout(ctx, linkPreviewTimeout)
+		if p := sess.linkPreviewFor(pctx, signed); p != nil {
+			// com link: leva título, descrição e foto, como o app faz (linkpreview.go)
 			msg = linkPreviewMessage(signed, p, quote)
+			sess.linkPreviewUpload(pctx, msg, p)
+		}
+		pcancel()
+		if msg != nil {
+			// já montada com a prévia
 		} else if quote != nil {
 			msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 				Text: proto.String(signed), ContextInfo: quote,

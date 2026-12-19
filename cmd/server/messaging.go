@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -182,12 +183,21 @@ func (s *server) handleSendText(w http.ResponseWriter, r *http.Request) {
 		FromMe          bool     `json:"fromMe"`          // a citada é nossa
 		Mentions        []string `json:"mentions"`        // JIDs/números a mencionar (@)
 		MentionAll      bool     `json:"mentionAll"`      // marca todos do grupo (fantasma: sem @ no texto)
+		LinkPreview     bool     `json:"linkPreview"`     // prévia (título, descrição e foto) do 1º link do texto
 	}
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || strings.TrimSpace(b.Text) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "to and text required"})
 		return
 	}
 	msg := &waE2E.Message{Conversation: proto.String(b.Text)}
+	if raw := firstURL(b.Text); b.LinkPreview && raw != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), linkPreviewAPITime)
+		if p := sess.fetchPreviewLogged(ctx, raw, "api"); p != nil {
+			msg = linkPreviewMessage(b.Text, p, nil)
+			sess.linkPreviewUpload(ctx, msg, p)
+		}
+		cancel()
+	}
 	applyContextInfo(msg, sess.buildSendContext(r.Context(), b.QuotedMessageID, b.Participant, b.FromMe, sess.autoMentions(r.Context(), b.To, b.Text, withMentionAll(b.Mentions, b.MentionAll))))
 	s.send(sess, w, r, b.To, msg)
 }

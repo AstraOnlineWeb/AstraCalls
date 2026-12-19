@@ -113,6 +113,22 @@ func TestFetchLinkPreview(t *testing.T) {
 	if cfg.Width != 192 || cfg.Height != 144 {
 		t.Fatalf("miniatura %dx%d, quer 192x144 (mesma proporção, lado maior 192)", cfg.Width, cfg.Height)
 	}
+	// foto grande: imagem menor que o limite fica no tamanho original
+	big, err := jpeg.DecodeConfig(bytes.NewReader(p.Image))
+	if err != nil || big.Width != 640 || big.Height != 480 || p.ImageW != 640 || p.ImageH != 480 {
+		t.Fatalf("foto grande %dx%d (%dx%d) err=%v, quer 640x480", big.Width, big.Height, p.ImageW, p.ImageH, err)
+	}
+}
+
+func TestFetchLinkPreviewFotoGrandeReduzida(t *testing.T) {
+	srv := paginaDeTeste(t, "text/html", paginaOG, pngDe(t, 1600, 900, color.NRGBA{200, 90, 60, 255}))
+	p, err := fetchLinkPreview(context.Background(), srv.Client(), srv.URL+"/post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.ImageW != linkPreviewImage || p.ImageH != 450 {
+		t.Fatalf("foto grande %dx%d, quer %dx450", p.ImageW, p.ImageH, linkPreviewImage)
+	}
 }
 
 func TestFetchLinkPreviewSemImagemMantemTitulo(t *testing.T) {

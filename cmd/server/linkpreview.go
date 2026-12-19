@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 )
@@ -38,6 +39,8 @@ const (
 	linkPreviewMaxImage = 5 << 20
 	linkPreviewMaxPix   = 20_000_000 // não decodifica imagem gigante (memória)
 	linkPreviewThumb    = 192        // lado maior da miniatura, em px
+	linkPreviewImage    = 800        // lado maior da foto grande (enviada como mídia)
+	linkPreviewAPITime  = 10 * time.Second
 	linkPreviewMaxTitle = 200
 	linkPreviewMaxDesc  = 300
 )
@@ -58,7 +61,9 @@ var (
 
 type linkPreview struct {
 	URL, Title, Description string
-	Thumbnail               []byte // JPEG; vazio quando a imagem não veio
+	Thumbnail               []byte // JPEG pequeno, vai dentro da mensagem; vazio quando a imagem não veio
+	Image                   []byte // JPEG maior, enviado como mídia: é a foto grande da prévia
+	ImageW, ImageH          int
 }
 
 // firstURL devolve o primeiro link http(s) do texto, sem a pontuação final nem
@@ -156,32 +161,55 @@ func fetchLinkPreview(ctx context.Context, hc *http.Client, raw string) (*linkPr
 		return nil, errors.New("página sem título")
 	}
 	p := &linkPreview{URL: raw, Title: clip(title, linkPreviewMaxTitle), Description: clip(desc, linkPreviewMaxDesc)}
-	if img == "" {
-		return p, nil
-	}
-	u, err := final.Parse(img)
-	if err != nil || validateUserURL(u.String()) != nil {
-		return p, nil
-	}
-	if data, _, _, err := linkPreviewGet(ctx, hc, u.String(), "image/*", linkPreviewMaxImage); err == nil {
-		p.Thumbnail, _ = jpegThumbnail(data, linkPreviewThumb)
-	}
+	p.loadImage(ctx, hc, final, img)
 	return p, nil
+}
+
+// loadImage baixa a imagem da prévia (relativa a base) e gera a miniatura e a
+// foto grande. Falha deixa a prévia sem imagem.
+func (p *linkPreview) loadImage(ctx context.Context, hc *http.Client, base *neturl.URL, img string) {
+	if img == "" {
+		return
+	}
+	u, err := neturl.Parse(img)
+	if err != nil {
+		return
+	}
+	if base != nil {
+		u = base.ResolveReference(u)
+	}
+	if validateUserURL(u.String()) != nil {
+		return
+	}
+	data, _, _, err := linkPreviewGet(ctx, hc, u.String(), "image/*", linkPreviewMaxImage)
+	if err != nil {
+		return
+	}
+	p.Thumbnail, _ = jpegThumbnail(data, linkPreviewThumb)
+	if big, w, h, err := jpegResize(data, linkPreviewImage, 85); err == nil {
+		p.Image, p.ImageW, p.ImageH = big, w, h
+	}
 }
 
 // jpegThumbnail reduz a imagem (média por área) para caber em lado x lado e
 // grava em JPEG. Transparência vira fundo branco.
 func jpegThumbnail(data []byte, lado int) ([]byte, error) {
+	out, _, _, err := jpegResize(data, lado, 75)
+	return out, err
+}
+
+// jpegResize é o jpegThumbnail com qualidade escolhida e as dimensões finais.
+func jpegResize(data []byte, lado, quality int) ([]byte, int, int, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > linkPreviewMaxPix {
-		return nil, fmt.Errorf("imagem fora do limite (%dx%d)", cfg.Width, cfg.Height)
+		return nil, 0, 0, fmt.Errorf("imagem fora do limite (%dx%d)", cfg.Width, cfg.Height)
 	}
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, 0, 0, err
 	}
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -212,10 +240,10 @@ func jpegThumbnail(data []byte, lado int) ([]byte, error) {
 		}
 	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: 75}); err != nil {
-		return nil, err
+	if err := jpeg.Encode(&out, dst, &jpeg.Options{Quality: quality}); err != nil {
+		return nil, 0, 0, err
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), tw, th, nil
 }
 
 // linkPreviewMessage monta o texto com a prévia (e a citação, se houver).
@@ -236,22 +264,36 @@ func linkPreviewMessage(text string, p *linkPreview, ci *waE2E.ContextInfo) *waE
 	return &waE2E.Message{ExtendedTextMessage: ext}
 }
 
-// linkPreviewFor busca a prévia do primeiro link do texto. Devolve nil quando
-// está desligada, quando não há link ou quando a busca falha (a mensagem segue
-// sem prévia).
-func (s *server) linkPreviewFor(text string) *linkPreview {
-	if !linkPreviewEnabled {
-		return nil
+// linkPreviewUpload sobe a foto grande da prévia (mídia "link thumbnail") e a
+// liga à mensagem: sem isso o WhatsApp mostra só a miniatura pequena ao lado do
+// título. Falha mantém a miniatura.
+func (s *Session) linkPreviewUpload(ctx context.Context, msg *waE2E.Message, p *linkPreview) {
+	ext := msg.GetExtendedTextMessage()
+	if ext == nil || len(p.Image) == 0 || s.client == nil {
+		return
 	}
-	raw := firstURL(text)
-	if raw == "" {
-		return nil
+	up, err := s.client.Upload(ctx, p.Image, whatsmeow.MediaLinkThumbnail)
+	if err != nil {
+		s.log.Info("prévia de link sem foto grande", "err", err)
+		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), linkPreviewTimeout)
-	defer cancel()
+	ext.ThumbnailDirectPath = proto.String(up.DirectPath)
+	ext.ThumbnailSHA256 = up.FileSHA256
+	ext.ThumbnailEncSHA256 = up.FileEncSHA256
+	ext.MediaKey = up.MediaKey
+	ext.MediaKeyTimestamp = proto.Int64(time.Now().Unix())
+	ext.ThumbnailWidth = proto.Uint32(uint32(p.ImageW))
+	ext.ThumbnailHeight = proto.Uint32(uint32(p.ImageH))
+	if len(ext.JPEGThumbnail) == 0 {
+		ext.JPEGThumbnail = p.Thumbnail
+	}
+}
+
+// fetchPreviewLogged busca a prévia e, se falhar, loga só o host (o caminho e a
+// query do link podem ter dado do cliente). nil = sem prévia.
+func (s *Session) fetchPreviewLogged(ctx context.Context, raw, origem string) *linkPreview {
 	p, err := fetchLinkPreview(ctx, linkPreviewHTTP, raw)
 	if err != nil {
-		// Só o host no log: o caminho e a query do link podem ter dado do cliente.
 		var ue *neturl.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
@@ -260,8 +302,22 @@ func (s *server) linkPreviewFor(text string) *linkPreview {
 		if u, perr := neturl.Parse(raw); perr == nil {
 			host = u.Hostname()
 		}
-		s.log.Info("chatwoot->wa: link sem prévia", "host", host, "err", err)
+		s.log.Info(origem+": link sem prévia", "host", host, "err", err)
 		return nil
 	}
 	return p
+}
+
+// linkPreviewFor busca a prévia do primeiro link do texto que sai do Chatwoot.
+// Devolve nil quando está desligada, quando não há link ou quando a busca falha
+// (a mensagem segue sem prévia).
+func (s *Session) linkPreviewFor(ctx context.Context, text string) *linkPreview {
+	if !linkPreviewEnabled {
+		return nil
+	}
+	raw := firstURL(text)
+	if raw == "" {
+		return nil
+	}
+	return s.fetchPreviewLogged(ctx, raw, "chatwoot->wa")
 }
